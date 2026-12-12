@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.8.0 release notes](docs/release-0.8.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.9.0 release notes](docs/release-0.9.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.8.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.9.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -50,6 +50,8 @@ Use the system Python when creating the environment so it can see the distributi
 
 ### Playback and appearance
 
+- Drag a panel divider to give the library or queue more room. Track titles stay visible as the album and artist columns fold away. On small windows, the navigation and inspector buttons open a single panel at a time.
+- Use **Settings → Appearance** for 85–155% text size independently of the desktop's display scale. In Focus mode, resize the window to move the credits [below the artwork](docs/stoctave-focus-portrait.webp) or [beside it](docs/stoctave-focus-wide.webp).
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Stoctave reads matching local `.lrc` and `.txt` files or supported embedded lyrics. Use **Attach lyrics file** on Song or Lyrics to select a different local file. **Find lyrics** checks a track’s server before LRCLIB.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
@@ -83,6 +85,10 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 FFmpeg generates the integration test music and is optional at runtime. See [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [development notes](docs/unreleased.md), and [remaining checks](docs/limitations.md).
 
 ## Screenshots
+
+| Portrait Focus | Wide Focus |
+| --- | --- |
+| <img src="docs/stoctave-focus-portrait.webp" alt="Cover above the track credits" width="160"> | <img src="docs/stoctave-focus-wide.webp" alt="Cover beside the track credits" width="640"> |
 
 | Library | Player | Online and settings |
 | --- | --- | --- |

@@ -1,5 +1,19 @@
 # Performance and audio verification
 
+## Library browsing in 0.9.0
+
+Median elapsed time per SQLite catalog call on a warm synthetic library. These timings exclude image decoding, layout, screen painting and playback.
+
+| Request | 0.8.0 | 0.9.0 |
+| --- | ---: | ---: |
+| First 24 albums sorted by title | 75.13 ms | 56.36 ms |
+| First 25 artist groups | 145.33 ms | 100.27 ms |
+| Six newest albums for Home | 85.20 ms | 65.95 ms |
+
+Both builds queried one disposable catalog on the same Debian 13 host with Python 3.13.5. The baseline was `b2d1ba3`. Seed 100,000 tracks numbered from zero, group every ten into one album and cycle the album artist credit through 700 names in the track artist field. Leave the album artist and artwork fields empty. Each track has one artist. Large collaborations and cold storage can change the result.
+
+For each request, compare one untimed result from each build and then alternate the order of the two builds across 11 timed pairs using `time.perf_counter()`. Use `albums(limit=24, sort="title")`, `groups("artist", 25)` and `albums(limit=6)` on the catalog. Pass `with_art=True` for the 0.9.0 artist grid and compare names and counts. The newer query also resolves a representative artwork key where available. Both builds returned the same albums and artist counts.
+
 ## Folder monitoring in the 0.8.0 development build
 
 On a small unchanged collection the polling build completed three timer scans per capture. The event prototype completed zero. These are single ten-minute runs per condition, with 600 one-second intervals and no dropped samples. The table shows whole-process deltas, including catalog activity and trace writes.

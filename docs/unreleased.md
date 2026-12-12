@@ -2,6 +2,14 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.9.0
+
+[Release notes](release-0.9.0.md)
+
+- Library and Discover pages adapt to the width of the active pane. Focus mode rearranges art and credits to fit the space above the transport. Settings measures translated tab labels before switching to the section picker.
+- Browsing skips redundant artwork work, sidebar reconstruction and empty album filters. Artist artwork comes from the local catalog in the same query as the track counts.
+- The [screenshot gallery](../README.md#screenshots) includes compact, portrait, wide, light and dark layouts.
+
 ## Stoctave 0.8.0
 
 [Release notes](release-0.8.0.md)

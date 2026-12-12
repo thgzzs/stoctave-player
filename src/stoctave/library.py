@@ -890,6 +890,8 @@ class Catalog:
                     GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
         if field not in ("artist", "genre"):
             return []
+        # Most tracks have a single credit. Emit that credit directly and
+        # recurse only for the additional names on a collaboration.
         # Carry only the candidate track ID, then resolve one cover per group.
         # A newer track without art must not hide an earlier usable cover.
         candidate = ", CASE WHEN custom_artwork<>'' OR artwork<>'' THEN id END" if with_art else ""
@@ -898,14 +900,18 @@ class Catalog:
                                FROM tracks WHERE id=grouped.art_id),'')""" if with_art else ""
         artwork = ", max(cover_id) AS art_id" if with_art else ""
         groups = f"""SELECT name, count(DISTINCT id) AS total{artwork} FROM tokens
-                     WHERE name IS NOT NULL AND (name<>'' OR rest='')
+                     WHERE name IS NOT NULL
                      GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?"""
         if with_art:
             groups = f"SELECT name, total{cover} FROM ({groups}) AS grouped ORDER BY name COLLATE NOCASE"
         return self.query(f"""WITH RECURSIVE tokens(id, name, rest{column}) AS (
-                SELECT id, NULL, {field}||' · '{candidate} FROM tracks WHERE missing=0 AND server_id=''
+                SELECT id,
+                       CASE WHEN pos=0 THEN {field} ELSE nullif(substr({field},1,pos-1),'') END,
+                       CASE WHEN pos=0 THEN '' ELSE substr({field},pos+3)||' · ' END{candidate}
+                FROM (SELECT id, {field}, instr({field},' · ') AS pos, custom_artwork, artwork
+                      FROM tracks WHERE missing=0 AND server_id='')
                 UNION ALL
-                SELECT id, substr(rest,1,instr(rest,' · ')-1), substr(rest,instr(rest,' · ')+3){column}
+                SELECT id, nullif(substr(rest,1,instr(rest,' · ')-1),''), substr(rest,instr(rest,' · ')+3){column}
                 FROM tokens WHERE rest<>''
             ) {groups}""", (limit, offset))
 

@@ -6,6 +6,7 @@
 | --- | --- |
 | `app.py` | Qt window, routing, interactions, presentation of playback state and background scan coordination |
 | `ui.py` | Theme tokens, artwork cache, icons, keyboard-operable widgets and paginated table model |
+| `responsive.py` | Viewport spacing, two-group layouts, active Discover page sizing and Focus mode geometry |
 | `settings.py`, `i18n.py` | Integrated settings tabs, palette preview and offline interface translations |
 | `folders.py`, `scan_trace.py` | Qt directory events, retry timers and opt-in scan markers |
 | `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
@@ -14,6 +15,14 @@
 | `windows_media.py`, `packaging/windows-media.cpp` | Optional Windows SDK media session. A background worker publishes state and native messages return commands to Qt. |
 
 GStreamer keeps decoding, audio timing and buffer delivery in its own streaming threads. Qt polls bus events on the GUI thread. A guarded handoff supplies the next URI to `playbin3` before the current track finishes. CUE playback uses the original file with a decoder-enforced start and stop time. Rescans, relinks, tag writes and loudness analysis share a single background library worker slot. SQLite uses WAL and imports are committed in small batches. The table model requests 200 rows at a time and keeps six pages. The in-memory artwork cache is bounded by both image count and bytes.
+
+## Layout and scaling
+
+Qt lays out widgets in logical pixels. Text scale changes font metrics and the target sizes of controls. Device pixel ratio determines the backing resolution of artwork. Avoid applying both to the same layout dimension.
+
+The main window decides when to show a single pane. Within it, each page uses its own width. The toolbar responds to splitter changes, action groups measure their translated children, and the track view reserves the duration and number columns before allocating optional metadata. Reflow keeps the live table, selection, playback queue and pending Discover requests in place.
+
+To check a fractional scale on Linux, run `QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.5 python -m unittest discover -s tests -p test_responsive.py`. The test uses enlarged Portuguese text, long titles and an isolated catalog. Check mixed-DPI monitor transitions separately on the desktop.
 
 ## Music folder changes
 

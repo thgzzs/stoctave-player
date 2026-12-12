@@ -406,7 +406,6 @@ class Window(QMainWindow):
         self.inspector = GlassPanel(self.colors(), radius=18, vertical=True, floating=True)
         self.inspector.setObjectName("inspector")
         self.inspector.setMinimumWidth(self.ui_size(206))
-        self.inspector.installEventFilter(self)
         self.inspector.setMaximumWidth(400)
         self.inspect_layout = stack(self.inspector, margins=(16, 13, 16, 16), spacing=11)
         self.inspector_transition = PageFade(self.inspector)
@@ -1823,6 +1822,7 @@ class Window(QMainWindow):
         self.output_label = None
         self.processing_label = None
         self.inspector_cover = None
+        self.inspector_scroll = None
         self.lyric_list = None
         self.spectrum = None
         self.companion_inspector = self.song_is_current()
@@ -1844,6 +1844,13 @@ class Window(QMainWindow):
 
     def song_is_current(self):
         return bool(self.current and self.selection == ("Track", self.current.id))
+
+    @staticmethod
+    def inspector_art_size(scroll):
+        # Reserve the scrollbar gutter even when hidden. Otherwise the cover
+        # can repeatedly make the scrollbar appear and disappear near a fit.
+        available = scroll.contentsRect().width() - scroll.verticalScrollBar().sizeHint().width()
+        return max(1, min(330, available))
 
     def playing_panel(self):
         track = self.current
@@ -1870,7 +1877,9 @@ class Window(QMainWindow):
             inside.addStretch()
             return
         if not self.companion_inspector:
-            size = max(100, min(330, self.inspector.width() - 34))
+            self.inspector_scroll = scroll
+            scroll.installEventFilter(self)
+            size = self.inspector_art_size(scroll)
             image = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
                                     size, ambient=True)
             self.inspector_cover = image
@@ -4423,8 +4432,8 @@ class Window(QMainWindow):
                 self.update_search_toolbar()
             if target is getattr(self, "center", None) and getattr(self, "playlist_panel", None):
                 self.playlist_panel.setVisible(event.size().width() >= self.ui_size(680))
-            if target is getattr(self, "inspector", None) and getattr(self, "inspector_cover", None):
-                self.inspector_cover.set_square(max(100, min(330, event.size().width() - 34)))
+            if target is getattr(self, "inspector_scroll", None) and self.inspector_cover:
+                self.inspector_cover.set_square(self.inspector_art_size(target))
         return super().eventFilter(target, event)
 
     def dragEnterEvent(self, event):

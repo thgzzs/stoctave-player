@@ -47,6 +47,8 @@ class ResponsiveTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in groups],
                          [("", 1, ""), ("A", 2, "cover.png"), ("B", 1, "cover.png")])
         self.assertEqual([tuple(row) for row in self.db.groups("artist", 1, 1)], [("A", 2)])
+        self.db.write("UPDATE tracks SET genre='Jazz · Blues · Jazz · ' WHERE artist='A'")
+        self.assertEqual([tuple(row) for row in self.db.groups("genre")], [("", 2), ("Blues", 1), ("Jazz", 1)])
         self.assertEqual([tuple(row) for row in self.db.albums(search="Studio")],
                          [tuple(row) for row in self.db.albums()])
 
@@ -76,10 +78,25 @@ class ResponsiveTests(unittest.TestCase):
             self.assertIs(window.active_table, table)
             self.assertEqual(table.currentIndex().row(), 1)
             self.assertEqual(window.queue.dump(), queue)
-            if width != 1180:
-                self.assertEqual(table.isColumnHidden(3), width < 1180)
+            if width <= 480:
+                self.assertTrue(table.isColumnHidden(3))
+            elif width == 1920:
+                self.assertFalse(table.isColumnHidden(3))
             for control in (window.search, window.import_button, window.seekbar):
                 self.assertTrue(window.rect().contains(QRect(control.mapTo(window, QPoint()), control.size())))
+
+    def test_inspector_cover_reserves_scrollbar_gutter(self):
+        self.db.configure("preferences", dict(scale=100, inspector=True, reduce_motion=True))
+        window = self.player()
+        window.current = self.db.track(self.tracks[0])
+        window.update_inspector()
+        for height in (625, 960, 380):
+            window.resize(1020, height)
+            QTest.qWait(35)
+            scroll = window.inspector_scroll
+            self.assertTrue(scroll.isVisible())
+            self.assertLessEqual(window.inspector_cover.width(), scroll.viewport().width())
+            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
 
     def test_focus_keeps_art_and_credits_separate(self):
         window = self.player()
