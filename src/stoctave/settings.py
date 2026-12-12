@@ -110,7 +110,9 @@ class SettingsPage(QWidget):
         self.fit_sections()
 
     def fit_sections(self):
-        narrow = self.width() < round(650 * self.scale.value() / 100)
+        margins = self.panel_layout.contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        narrow = available < self.tabs.tabBar().sizeHint().width() + 8
         self.tabs.tabBar().setVisible(not narrow)
         self.section_picker.setVisible(narrow)
 

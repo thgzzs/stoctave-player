@@ -32,12 +32,13 @@ from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics, parse_lyrics, read_lyrics_file
 from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
+from .responsive import AdaptiveRow, FocusStage, PageBody
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
     ActionGrid, AlbumCard, AlbumDetailLayout, AlbumGrid, Artwork, Canvas, ChoiceBox, CollectionRow, ElidedLabel,
     FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
-    CONTENT_MARGINS, QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
+    QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
 from .waveform import WaveformLoader
@@ -202,7 +203,8 @@ class Window(QMainWindow):
         self.setWindowTitle(APP_NAME)
         screen = self.screen().availableGeometry()
         self.setMinimumSize(455, 380)
-        self.resize(min(1440, screen.width()), min(900, screen.height()))
+        # Leave room for native window decorations on small displays.
+        self.resize(min(self.ui_size(1440), screen.width() - 24), min(self.ui_size(900), screen.height() - 56))
         self.setAcceptDrops(True)
         self.shortcut_keys = []
         self.build()
@@ -337,6 +339,7 @@ class Window(QMainWindow):
         nav = QWidget()
         nav.setObjectName("navigation")
         self.nav_layout = stack(nav, spacing=3)
+        self.nav_signature = None
         self.nav_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         navigation.setWidget(nav)
         self.rail_layout.addWidget(navigation, 1)
@@ -346,11 +349,12 @@ class Window(QMainWindow):
 
         self.center = QWidget()
         self.center.setObjectName("body")
+        self.center.setMinimumWidth(min(450, max(324, self.ui_size(320))))
         self.center.installEventFilter(self)
         middle = stack(self.center)
         tools = QFrame()
         tools.setObjectName("tools")
-        tools.setMinimumHeight(self.ui_size(54))
+        self.tools = tools
         bar = stack(tools, horizontal=True, margins=(12, 8, 12, 8), spacing=6)
         self.back_button = self.control("Back", "back", lambda: self.go(-1))
         self.forward_button = self.control("Forward", "forward", lambda: self.go(1))
@@ -363,7 +367,7 @@ class Window(QMainWindow):
         self.search.setToolTip(self.text('Try artist:"Miles Davis", path:"Live Demos", codec:FLAC, or rating:4+'))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(65)
-        self.search.setMaximumWidth(self.ui_size(470))
+        self.search.setMaximumWidth(self.ui_size(700))
         self.search.addAction(icon("search", self.colors()["dim"], 16), QLineEdit.ActionPosition.LeadingPosition)
         self.search_delay = QTimer(self.search)
         self.search_delay.setSingleShot(True)
@@ -378,9 +382,10 @@ class Window(QMainWindow):
         self.online_search.hide()
         self.search.textChanged.connect(self.update_search_toolbar)
         bar.addWidget(self.online_search)
-        bar.addStretch()
         self.import_button = button(self.text("Add music"), self.import_menu, style="primary", picture="plus", color=self.colors()["on_accent"])
         self.import_button.setToolTip(self.text("Add music"))
+        for action in (self.import_button, self.online_search):
+            action.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         bar.addWidget(self.import_button)
         self.toolbar_settings = self.control("Settings", "settings", self.preferences)
         bar.addWidget(self.toolbar_settings)
@@ -409,9 +414,8 @@ class Window(QMainWindow):
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
         self.split.setStretchFactor(2, 0)
-        self.split.setSizes(self.settings.get("panels", [186, 952, 284]))
+        self.split.setSizes(self.settings.get("panels", [self.ui_size(204), 930, self.ui_size(294)]))
         self.update_sidebars()
-        self.update_toolbar()
 
         player = QWidget()
         stack(player, margins=(0, 0, 0, 0)).addWidget(self.transport())
@@ -445,6 +449,12 @@ class Window(QMainWindow):
         self.notice_label.setToolTip(text)
 
     def sidebar(self):
+        playlists = self.db.query(
+            "SELECT id,name,rules IS NOT NULL,folder FROM playlists ORDER BY folder COLLATE NOCASE,name COLLATE NOCASE")
+        signature = (self.selection[0], self.selection[1] if self.selection[0] == "Playlist" else None, playlists)
+        if signature == self.nav_signature:
+            return
+        self.nav_signature = signature
         self.empty(self.nav_layout)
         heading = label(self.text("COLLECTION"), "caption")
         heading.setContentsMargins(10, 2, 0, 5)
@@ -469,8 +479,7 @@ class Window(QMainWindow):
         header.addWidget(self.control("New playlist", "plus", self.playlist_menu, size=30))
         self.nav_layout.addWidget(playlist_header)
         folder = ""
-        for key, name, rules, category in self.db.query(
-                "SELECT id,name,rules,folder FROM playlists ORDER BY folder COLLATE NOCASE,name COLLATE NOCASE"):
+        for key, name, rules, category in playlists:
             if category != folder:
                 folder = category
                 heading = ElidedLabel(category, "caption")
@@ -491,9 +500,13 @@ class Window(QMainWindow):
         elif scroll:
             self.snapshots[self.selection] = (outer, 0, -1)
 
+    def reveal_page(self):
+        if self.center.isHidden() and self.compact_pane in ("navigation", "inspector"):
+            self.compact_pane = None
+            self.update_sidebars()
+
     def navigate(self, view, group=None):
-        if self.close_navigation.isVisible():
-            self.toggle_sidebar()
+        self.reveal_page()
         target = (view, group)
         transitioning = target != self.selection
         self.page_transition.clear()
@@ -517,6 +530,7 @@ class Window(QMainWindow):
 
     def go(self, step):
         if 0 <= self.history_index + step < len(self.history):
+            self.reveal_page()
             self.page_transition.clear()
             fade = self.motion_enabled()
             self.capture_page()
@@ -575,9 +589,8 @@ class Window(QMainWindow):
         WheelScroll(scroll, self.motion_enabled)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        body = QWidget()
-        body.setObjectName("content")
-        layout = stack(body, margins=CONTENT_MARGINS, spacing=15)
+        body = PageBody()
+        layout = body.flow
         scroll.setWidget(body)
         self.page_layout.addWidget(scroll)
         self.active_scroll = scroll
@@ -634,8 +647,9 @@ class Window(QMainWindow):
             FROM tracks WHERE missing=0 AND server_id=''""")[0]
         tracks_label = self.text("track" if count == 1 else "tracks")
         albums_label = self.text("album" if albums == 1 else "albums")
-        self.heading(layout, "Your library", subtitle=f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
-        self.library_tabs(layout, "Overview")
+        header = QWidget()
+        self.heading(stack(header), "Your library", subtitle=f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
+        layout.addWidget(AdaptiveRow(header, self.library_tabs("Overview"), self.ui_size(210)))
         if self.pins:
             self.pinned_section(layout)
         newest = self.db.tracks(sort="added", limit=1)
@@ -650,9 +664,8 @@ class Window(QMainWindow):
             self.heading(layout, "Recently added albums")
             self.album_cards(layout, covers)
         self.hero(layout, track, bool(played))
-        favorites = self.db.tracks(view="Favorites", sort="added", limit=5)
-        popular = self.db.tracks(view="Frequent", sort="popular", limit=5)
-        tracks = popular or favorites
+        popular = played
+        tracks = played or self.db.tracks(view="Favorites", sort="added", limit=1)
         if tracks:
             self.heading(layout, "Recently played tracks" if popular else "Favorites", "View all",
                          lambda: self.navigate("Recently played" if popular else "Favorites"))
@@ -665,7 +678,7 @@ class Window(QMainWindow):
         self.track_table(layout, reader, limit=4)
         layout.addStretch(1)
 
-    def library_tabs(self, layout, current):
+    def library_tabs(self, current):
         tabs = QFrame()
         tabs.setObjectName("tabs")
         tabs.setMaximumWidth(self.ui_size(520))
@@ -675,7 +688,7 @@ class Window(QMainWindow):
             chosen(entry, name == current)
             buttons.append(entry)
         stack(tabs, margins=3).addWidget(ActionGrid(buttons, columns=4))
-        layout.addWidget(tabs)
+        return tabs
 
     def pinned_section(self, layout):
         self.heading(layout, "Pinned", "Edit pins", self.edit_pins)
@@ -756,41 +769,40 @@ class Window(QMainWindow):
         panel = GlassPanel(self.colors(), bright=True)
         inside = stack(panel, margins=(28, 26, 28, 26), spacing=13)
         inside.addWidget(self.art.widget(size=104))
-        inside.addWidget(label(self.text("Make this library yours"), "section"))
+        title = label(self.text("Make this library yours"), "section")
+        title.setWordWrap(True)
+        inside.addWidget(title)
         desc = label(self.text("Add audio files or a music folder to start listening. Your files stay where they are."), "muted")
         desc.setWordWrap(True)
         inside.addWidget(desc)
-        options = QWidget()
-        row = stack(options, horizontal=True, spacing=8)
-        row.addWidget(button(self.text("Add a folder"), self.pick_folder, style="primary"))
-        row.addWidget(button(self.text("Add files"), self.pick_files))
-        row.addStretch()
-        inside.addWidget(options)
+        inside.addWidget(ActionGrid([button(self.text("Add a folder"), self.pick_folder, style="primary"),
+                                      button(self.text("Add files"), self.pick_files)], columns=2, compact=True))
         layout.addWidget(panel)
 
     def hero(self, layout, track, resume):
         panel = GlassPanel(self.colors(), bright=True)
         panel.set_tint(self.art.ambient(track.artwork))
-        row = stack(panel, horizontal=True, margins=(13, 13, 16, 13), spacing=15)
-        row.addWidget(self.art.widget(track.artwork, track.album or track.title, 82, ambient=True))
         info = QWidget()
-        inside = stack(info, spacing=5)
+        row = stack(info, horizontal=True, spacing=12)
+        edge = max(54, min(self.ui_size(68), 90))
+        row.addWidget(self.art.widget(track.artwork, track.album or track.title, edge))
+        names = QWidget()
+        inside = stack(names, spacing=3)
         inside.addStretch()
-        inside.addWidget(label(self.text("CONTINUE LISTENING" if resume else "LATEST ADDITION"), "accent"))
-        title = label(track.title if resume else track.album or track.title, "featureTitle")
-        title.setWordWrap(True)
-        inside.addWidget(title)
-        credit = label("  ·  ".join(dict.fromkeys(value for value in (track.credit, track.album if resume else track.year) if value)), "muted")
-        credit.setWordWrap(True)
-        inside.addWidget(credit)
+        inside.addWidget(ElidedLabel(self.text("CONTINUE LISTENING" if resume else "LATEST ADDITION"), "accent"))
+        inside.addWidget(ElidedLabel(track.title if resume else track.album or track.title, "featureTitle"))
+        credit = "  ·  ".join(dict.fromkeys(filter(None, (track.credit, track.album if resume else track.year))))
+        inside.addWidget(ElidedLabel(credit, "muted"))
         inside.addStretch()
-        row.addWidget(info, 1)
-        if track.album and self.width() >= 1050:
-            row.addWidget(button("Open album", lambda: self.navigate("Album", (track.album, track.album_artist or track.artist)), style="flat"))
+        row.addWidget(names, 1)
+        actions = []
+        if track.album:
+            actions.append(button(self.text("Open album"), lambda: self.open_track_album(track), style="flat"))
         self.feature_play = button(self.text("Play"), lambda: self.play_feature(track, resume), style="primary")
         self.feature_key = track.id if resume else None
         self.update_feature_button()
-        row.addWidget(self.feature_play)
+        actions.append(self.feature_play)
+        stack(panel, margins=13).addWidget(AdaptiveRow(info, ActionGrid(actions, columns=2), self.ui_size(290)))
         layout.addWidget(panel)
 
     def update_feature_button(self):
@@ -798,8 +810,8 @@ class Window(QMainWindow):
         if feature is not None:
             active = self.current and self.current.id == self.feature_key
             title = "Pause" if active and self.is_playing else "Resume" if active else "Play"
-            feature.setText(title)
-            feature.setAccessibleName(title)
+            feature.setText(self.text(title))
+            feature.setAccessibleName(self.text(title))
 
     def play_feature(self, track, resume):
         if resume and self.current and self.current.id == track.id:
@@ -811,7 +823,7 @@ class Window(QMainWindow):
         tiles = []
         for name, artist, artwork, count in albums:
             credit = artist or self.text("Unknown artist")
-            tile = AlbumCard(self.colors(), self.art.backdrop(artwork))
+            tile = AlbumCard(self.colors())
             tile.setAccessibleName(f"{name} · {credit} · {count}")
             tile.setToolTip(f"{name} · {credit}")
             tile.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -823,7 +835,7 @@ class Window(QMainWindow):
             inside.addWidget(art, 0, Qt.AlignmentFlag.AlignHCenter)
             for value, style in ((name, "strong"), (credit, "muted")):
                 title = ElidedLabel(value, style)
-                title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 inside.addWidget(title)
             tiles.append((tile, art))
@@ -838,7 +850,7 @@ class Window(QMainWindow):
         self.heading(stack(header, margins=(20, 17, 28, 0)), "Albums", subtitle="Browse albums by title", control=view)
         layout = self.scroll_body()
         self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        self.library_tabs(layout, "Albums")
+        layout.addWidget(self.library_tabs("Albums"))
         count = 24
         results = self.db.albums(count + 1, self.group_page * count, sort="title")
         if results:
@@ -877,22 +889,22 @@ class Window(QMainWindow):
         self.heading(layout, "Artists", subtitle="Browse your local collection",
                      control=self.control(caption, glyph, self.toggle_artist_view))
         count = 24
-        records = self.db.groups("artist", count + 1, self.group_page * count)
-        artists = [(value, value or self.text("Unknown artist"), total) for value, total in records[:count]]
+        records = self.db.groups("artist", count + 1, self.group_page * count, with_art=True)
+        artists = [(value, value or self.text("Unknown artist"), total, art) for value, total, art in records[:count]]
         if not artists:
             layout.addWidget(label(self.text("Nothing to show in this collection."), "muted"))
         elif grid:
             tiles = []
-            for value, name, total in artists:
+            for value, name, total, artwork in artists:
                 credit = self.track_count(total)
-                tile = AlbumCard(self.colors(), self.art.backdrop(""))
+                tile = AlbumCard(self.colors())
                 tile.setAccessibleName(f"{name} · {credit}")
                 tile.setToolTip(name)
                 tile.setCursor(Qt.CursorShape.PointingHandCursor)
                 tile.clicked.connect(lambda _checked=False, key=value: self.navigate("Group", ("artist", key)))
                 tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 inside = stack(tile, margins=(7, 7, 7, 6), spacing=4)
-                cover = self.art.widget(size=64, circle=True)
+                cover = self.art.widget(artwork, name, size=64, circle=True)
                 cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 inside.addWidget(cover, 0, Qt.AlignmentFlag.AlignHCenter)
                 for text, style in ((name, "trackTitle"), (credit, "tertiary")):
@@ -903,7 +915,7 @@ class Window(QMainWindow):
                 tiles.append((tile, cover))
             layout.addWidget(AlbumGrid(tiles, self.ui_size(118)))
         else:
-            rows = [(key, name, "", total) for key, name, total in artists]
+            rows = [(key, name, "", total) for key, name, total, _ in artists]
             layout.addWidget(self.collection_list("Artists", rows, 10,
                                                   lambda key: self.navigate("Group", ("artist", key))))
         self.pager(layout, len(records) > count)
@@ -965,7 +977,7 @@ class Window(QMainWindow):
         records = self.db.groups(field, PAGE + 1, self.group_page * PAGE)
         listing = QListWidget()
         for value, count in records[:PAGE]:
-            item = QListWidgetItem(f"{value or 'Unknown ' + field}   ·   {count:,} {'track' if count == 1 else 'tracks'}")
+            item = QListWidgetItem(f"{value or self.text('Unknown ' + field)}   ·   {self.track_count(count)}")
             item.setData(Qt.ItemDataRole.UserRole, value)
             listing.addItem(item)
         listing.itemActivated.connect(lambda item: self.navigate("Group", (field, item.data(Qt.ItemDataRole.UserRole))))
@@ -1054,22 +1066,20 @@ class Window(QMainWindow):
             tolerance.toggled.connect(self.toggle_nearby_search)
             layout.addWidget(tolerance, 0, Qt.AlignmentFlag.AlignLeft)
         if view in ("Songs", "Favorites"):
-            self.library_tabs(layout, view)
-        controls = QWidget()
-        row = stack(controls, horizontal=True, spacing=8)
+            layout.addWidget(self.library_tabs(view))
+        actions = []
         play = button(self.text("Play all"),
                       lambda: self.play_collection(reader(0, -1, ids=True), skip_unavailable_head=view == "Playlist"),
                       style="primary", picture="play", color=self.colors()["on_accent"])
         play.setEnabled(bool(samples) and view != "Missing")
         if view != "Missing" and not (album_detail or artist_detail):
-            row.addWidget(play)
+            actions.append(play)
         if view == "Playlist" and found:
-            row.addWidget(button(self.text("Manage playlist"), lambda: self.manage_playlist(detail), picture="more"))
-            row.addWidget(self.control("Find tracks in this playlist", "search", lambda: self.filter_playlist(detail)))
+            actions.append(button(self.text("Manage playlist"), lambda: self.manage_playlist(detail), picture="more"))
+            actions.append(self.control("Find tracks in this playlist", "search", lambda: self.filter_playlist(detail)))
         if (view == "Album" and not album_detail or view == "Group" and detail[0] == "folder"
                 or view == "Playlist" and found and found[0][1]):
-            row.addWidget(self.pin_control(view, detail, title))
-        row.addStretch(1)
+            actions.append(self.pin_control(view, detail, title))
         order = None
         if view not in ("Playlist", "Album", "Missing", "Duplicates"):
             order = ChoiceBox()
@@ -1081,7 +1091,7 @@ class Window(QMainWindow):
             order.currentIndexChanged.connect(lambda: self.change_sort(order.currentData()))
             order.setAccessibleName(self.text("Track sort order"))
             if not artist_detail:
-                row.addWidget(order)
+                actions.append(order)
         if album_detail:
             self.album_detail_page(layout, title, subtitle, samples[0], detail, reader, play)
             return
@@ -1095,8 +1105,8 @@ class Window(QMainWindow):
                                                       lambda key: self.navigate("Album", key), covers=True))
             if samples:
                 self.heading(layout, "Tracks")
-        elif view != "Missing":
-            layout.addWidget(controls)
+        elif actions:
+            layout.addWidget(ActionGrid(actions, columns=len(actions), compact=True))
         if view == "Search" and albums:
             self.heading(layout, "Albums")
             self.album_cards(layout, albums)
@@ -1178,21 +1188,18 @@ class Window(QMainWindow):
 
     def detail_hero(self, layout, title, subtitle, category, track):
         panel = GlassPanel(self.colors(), radius=17, bright=True)
-        row = stack(panel, horizontal=True, margins=16, spacing=19)
-        scale = 158 if self.center.width() >= 650 else 105
-        cover = self.art.widget(track.artwork, track.album or track.title, scale, ambient=True)
-        row.addWidget(cover)
+        cover = self.art.widget(track.artwork, track.album or track.title, min(188, self.ui_size(146)), ambient=True)
         column = QWidget()
         content = stack(column, spacing=7)
         content.addStretch()
-        content.addWidget(label(category, "accent"))
-        headline = label(title, "heroTitle")
-        headline.setWordWrap(True)
-        content.addWidget(headline)
-        byline = label(subtitle, "muted")
-        byline.setWordWrap(True)
-        content.addWidget(byline)
-        row.addWidget(column, 1)
+        content.addWidget(label(self.text(category), "accent"))
+        for value, role in ((title, "heroTitle"), (subtitle, "muted")):
+            line = label(value, role)
+            line.setWordWrap(True)
+            line.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            line.setToolTip(value)
+            content.addWidget(line)
+        stack(panel, margins=12).addWidget(AdaptiveRow(column, cover, self.ui_size(380), gap=12))
         layout.addWidget(panel)
         return content
 
@@ -1213,26 +1220,24 @@ class Window(QMainWindow):
         files = "  ·  ".join(value for value in (track.credit, track.album, track.year, clock(track.duration),
                                                   track.server_name) if value)
         hero = self.detail_hero(layout, track.title, files, "TRACK", track)
-        actions = QWidget()
-        row = stack(actions, horizontal=True, spacing=6)
+        actions = []
         self.feature_play = button(self.text("Play"), lambda: self.play_track_detail(track), style="primary")
         self.feature_key = track.id
         self.update_feature_button()
         self.feature_play.setEnabled(not track.missing)
-        row.addWidget(self.feature_play)
+        actions.append(self.feature_play)
         enqueue = self.control("Play next", "next", lambda: self.enqueue([track.id], True))
         enqueue.setEnabled(not track.missing)
-        row.addWidget(enqueue)
-        row.addWidget(self.control("Playback queue", "queue", lambda: self.show_inspector("Queue")))
+        actions.append(enqueue)
+        actions.append(self.control("Playback queue", "queue", lambda: self.show_inspector("Queue")))
         favorite = self.control("Remove from favorites" if track.favorite else "Add to favorites",
                                 "heart-filled" if track.favorite else "heart",
                                 lambda: self.toggle_favorite(track.id), active=bool(track.favorite))
         chosen(favorite, bool(track.favorite))
-        row.addWidget(favorite)
+        actions.append(favorite)
         if track.album and (not track.server_id or track.remote_album):
-            row.addWidget(button(self.text("Open album"), lambda: self.open_track_album(track), style="flat"))
-        row.addStretch()
-        hero.addWidget(actions)
+            actions.append(button(self.text("Open album"), lambda: self.open_track_album(track), style="flat"))
+        hero.addWidget(ActionGrid(actions, columns=len(actions), compact=True))
         if track.missing:
             self.recovery_controls(hero, track)
         if track.server_id:
@@ -1268,17 +1273,23 @@ class Window(QMainWindow):
             ("Genre", track.genre), ("Rating", f"{track.rating} / 5" if track.rating else ""),
         ) if value]
         panel = GlassPanel(self.colors())
-        grid = QGridLayout(panel)
-        grid.setContentsMargins(15, 12, 15, 12)
-        for index, (name, value) in enumerate(details):
-            grid.addWidget(label(name, "caption"), index // 3 * 2, index % 3)
-            grid.addWidget(label(value, "strong"), index // 3 * 2 + 1, index % 3)
+        summary = stack(panel, margins=(15, 12, 15, 12), spacing=10)
+        fields = []
+        for name, value in details:
+            field = QWidget()
+            lines = stack(field, spacing=3)
+            lines.addWidget(label(self.text(name), "caption"))
+            lines.addWidget(ElidedLabel(value, "strong"))
+            fields.append(field)
+        if fields:
+            summary.addWidget(ActionGrid(fields))
         path = label(track.server_name if track.server_id else Path(track.path).name, "mono")
         path.setTextFormat(Qt.TextFormat.PlainText)
         path.setToolTip(track.server_name if track.server_id else track.path)
         path.setWordWrap(True)
         path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
-        grid.addWidget(path, (len(details) + 2) // 3 * 2, 0, 1, 3)
+        path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        summary.addWidget(path)
         layout.addWidget(panel)
         layout.addStretch()
 
@@ -1765,16 +1776,20 @@ class Window(QMainWindow):
         self.rail.setMaximumWidth(16_777_215 if navigation_only else 390)
         self.close_navigation.setVisible(navigation_only)
         if not self.compact_window():
+            self.inspector.setMaximumWidth(400)
             self.center.show()
             self.rail.setVisible(self.sidebar_visible)
             self.inspector.setVisible(self.inspect_visible)
             self.compact_pane = None
+            self.update_toolbar()
             return
         default_rail = not narrow and self.sidebar_visible
         self.rail.setVisible(self.compact_pane == "navigation" or self.compact_pane is None and default_rail)
         self.inspector.setVisible(self.compact_pane == "inspector")
         inspector_only = self.compact_pane == "inspector" and self.width() < self.ui_size(730)
+        self.inspector.setMaximumWidth(16_777_215 if inspector_only else 400)
         self.center.setVisible(not (navigation_only or inspector_only))
+        self.update_toolbar()
 
     def toggle_inspector(self):
         if self.compact_window():
@@ -2784,7 +2799,7 @@ class Window(QMainWindow):
             mode_container.deleteLater()
             self.player_view.layout().removeWidget(mode_container)
         self.mode_container = None
-        self.mode_art = None
+        self.mode_track = None
         self.split.setVisible(not mode)
         if not mode:
             self.canvas.set_backdrop(None)
@@ -2794,13 +2809,12 @@ class Window(QMainWindow):
             layout = stack(self.mode_container, margins=14, spacing=8)
             header = QWidget()
             row = stack(header, horizontal=True)
-            row.addWidget(label(self.text("Now playing"), "section"))
-            row.addStretch()
+            row.addWidget(ElidedLabel(self.text("Now playing"), "section"), 1)
             row.addWidget(button(self.text("Return to library"), lambda: self.set_mode(""), style="flat"))
             layout.addWidget(header)
-            self.mode_track = QWidget()
-            stack(self.mode_track, spacing=9)
-            layout.addWidget(self.mode_track, 1)
+            if mode != "Mini player":
+                self.mode_track = FocusStage()
+                layout.addWidget(self.mode_track, 1)
             self.player_view.layout().insertWidget(0, self.mode_container, 1)
             self.refresh_mode()
         if mode == "Full screen":
@@ -2812,7 +2826,7 @@ class Window(QMainWindow):
                 self.showNormal()
         if mode == "Mini player":
             self.setMinimumSize(455, 195)
-            self.resize(840, 240)
+            self.resize(min(840, self.screen().availableGeometry().width()), max(195, self.ui_size(165)))
         elif old == "Mini player":
             self.setMinimumSize(455, 380)
             self.resize(getattr(self, "regular_size", self.size()))
@@ -2820,26 +2834,12 @@ class Window(QMainWindow):
     def refresh_mode(self):
         if not getattr(self, "mode_container", None):
             return
-        inside = self.mode_track.layout()
-        self.empty(inside)
         track = self.current
-        artwork = track.artwork if track and self.mode != "Mini player" else ""
+        artwork = track.artwork if track and self.mode_track else ""
         self.canvas.set_backdrop(self.art.directory / artwork if artwork else None)
-        inside.addStretch()
-        if self.mode != "Mini player":
-            self.mode_art = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
-                                            self.mode_cover_size(), ambient=True)
-            inside.addWidget(self.mode_art, 0, Qt.AlignmentFlag.AlignHCenter)
-        title = label(track.title if track else self.text("Nothing playing"), "heroTitle")
-        title.setWordWrap(True)
-        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        inside.addWidget(title)
-        if track:
-            inside.addWidget(label(track.credit, "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
-        inside.addStretch()
-
-    def mode_cover_size(self):
-        return max(96, min(560, round(self.width() * .58), round((self.height() - 130) * .72)))
+        if self.mode_track:
+            title = track.title if track else self.text("Nothing playing")
+            self.mode_track.display(self.art, artwork, title, track.credit if track else "")
 
     def toggle_fullscreen(self):
         self.set_mode("" if self.mode == "Full screen" else "Full screen")
@@ -3468,7 +3468,8 @@ class Window(QMainWindow):
     def library_settings(self):
         dialog = QDialog(self)
         dialog.setWindowTitle(self.text("Music locations and backup"))
-        dialog.resize(565, 300)
+        bounds = self.screen().availableGeometry()
+        dialog.resize(min(self.ui_size(660), bounds.width() - 24), min(self.ui_size(470), bounds.height() - 64))
         layout = stack(dialog, margins=16, spacing=12)
         layout.addWidget(label(self.text("Music locations"), "section"))
         entries = QListWidget()
@@ -3482,11 +3483,13 @@ class Window(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, path)
             item.setToolTip(path)
             entries.addItem(item)
-        layout.addWidget(entries, 1)
-        tools = QWidget()
-        row = stack(tools, horizontal=True, spacing=8)
-        row.addWidget(button(self.text("Add a folder"), self.pick_folder))
-        row.addWidget(button(self.text("Music servers…"), lambda: (dialog.accept(), self.open_music_servers())))
+        entries.setMinimumHeight(self.ui_size(100))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = PageBody()
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        body.flow.addWidget(entries, 1)
 
         def unwatch():
             item = entries.currentItem()
@@ -3494,8 +3497,6 @@ class Window(QMainWindow):
                 self.db.write("DELETE FROM roots WHERE path=?", (item.data(Qt.ItemDataRole.UserRole),))
                 self.refresh_roots()
                 entries.takeItem(entries.currentRow())
-
-        row.addWidget(button(self.text("Stop watching selected"), unwatch))
 
         def relink():
             item = entries.currentItem()
@@ -3507,18 +3508,21 @@ class Window(QMainWindow):
                 dialog.accept()
                 self.review_folder_relink(original, directory)
 
-        row.addWidget(button(self.text("Relink folder…"), relink))
-        row.addWidget(button(self.text("Missing files"), lambda: (dialog.accept(), self.navigate("Missing"))))
-        row.addWidget(button(self.text("Verify files"), lambda: (dialog.accept(), self.run_maintenance("files"))))
-        layout.addWidget(tools)
-        operations = QWidget()
-        line = stack(operations, horizontal=True, spacing=8)
-        line.addWidget(button(self.text("Export library backup…"), self.backup))
-        line.addWidget(button(self.text("Restore library backup…"), lambda: self.restore_backup(dialog)))
-        line.addWidget(button(self.text("Prune artwork"), lambda: (dialog.accept(), self.run_maintenance("artwork"))))
-        line.addStretch()
-        line.addWidget(button(self.text("Done"), dialog.accept, style="primary"))
-        layout.addWidget(operations)
+        body.flow.addWidget(ActionGrid([
+            button(self.text("Add a folder"), self.pick_folder),
+            button(self.text("Music servers…"), lambda: (dialog.accept(), self.open_music_servers())),
+            button(self.text("Stop watching selected"), unwatch),
+            button(self.text("Relink folder…"), relink),
+            button(self.text("Missing files"), lambda: (dialog.accept(), self.navigate("Missing"))),
+            button(self.text("Verify files"), lambda: (dialog.accept(), self.run_maintenance("files"))),
+        ]))
+        body.flow.addWidget(rule())
+        body.flow.addWidget(ActionGrid([
+            button(self.text("Export library backup…"), self.backup),
+            button(self.text("Restore library backup…"), lambda: self.restore_backup(dialog)),
+            button(self.text("Prune artwork"), lambda: (dialog.accept(), self.run_maintenance("artwork"))),
+        ]))
+        layout.addWidget(button(self.text("Done"), dialog.accept, style="primary"), 0, Qt.AlignmentFlag.AlignRight)
         dialog.exec()
 
     def backup(self):
@@ -4381,16 +4385,21 @@ class Window(QMainWindow):
             self.saved_position = offset
 
     def update_toolbar(self):
-        self.import_button.setText("" if self.width() < self.ui_size(610) else self.text("Add music"))
-        self.toolbar_settings.setVisible(self.compact_window())
+        self.tools.setMinimumHeight(min(self.ui_size(54), 62))
+        self.toolbar_settings.setVisible(not self.rail.isVisibleTo(self.split))
         self.update_search_toolbar()
 
     def update_search_toolbar(self):
         width = self.center.width()
         searching = bool(self.search.text().strip())
+        caption = self.text("Add music") if width >= self.ui_size(550) else ""
+        if self.import_button.text() != caption:
+            self.import_button.setText(caption)
         self.online_search.setVisible(searching)
-        self.online_search.setText(self.text("Search online") if width >= self.ui_size(685) else "")
-        show_navigation = not searching or width >= self.ui_size(490)
+        online = self.text("Search online") if width >= self.ui_size(685) else ""
+        if self.online_search.text() != online:
+            self.online_search.setText(online)
+        show_navigation = width >= self.ui_size(480 if searching else 350)
         self.back_button.setVisible(show_navigation)
         self.forward_button.setVisible(show_navigation)
 
@@ -4400,11 +4409,8 @@ class Window(QMainWindow):
             return
         self.update_transport_layout()
         self.update_sidebars()
-        self.update_toolbar()
         if self.equalizer_popup and self.equalizer_popup.isVisible():
             self.equalizer_popup.position_above_dock()
-        if self.mode and getattr(self, "mode_art", None):
-            self.mode_art.set_square(self.mode_cover_size())
 
     def changeEvent(self, event):
         super().changeEvent(event)

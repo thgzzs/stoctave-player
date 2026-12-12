@@ -5,6 +5,9 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Open album": "Abrir álbum", "Resume": "Retomar", "TRACK": "FAIXA",
+    "Saved stations": "Estações salvas", "File details": "Detalhes do arquivo",
+    "Sample rate": "Taxa de amostragem", "Bit depth": "Profundidade de bits", "Channels": "Canais",
     "Search source": "Fonte da busca",
     "Search songs on this server": "Buscar músicas neste servidor",
     "Attach lyrics file…": "Anexar arquivo de letra…",

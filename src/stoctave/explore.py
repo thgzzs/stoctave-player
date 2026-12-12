@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QFormLayout, QFrame, QGridLayout, QLineEdit, QScrollArea, QStackedWidget, QWidget
+from PySide6.QtWidgets import QFormLayout, QFrame, QLineEdit, QScrollArea, QWidget
 
 from .audius import Audius, PROFILE
 from .lookup import InlineLookup
 from .online import online_client
 from .radio import ask_station, catalog_station, radio_bookmarks, stream_candidates
 from .server_browser import ServerBrowser, server_session, sign_in
-from .ui import CONTENT_MARGINS, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
+from .responsive import PageBody, PageStack
+from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 class ExplorePage(QScrollArea):
@@ -23,10 +24,9 @@ class ExplorePage(QScrollArea):
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         WheelScroll(self, host.motion_enabled)
-        body = QWidget()
-        body.setObjectName("content")
+        body = PageBody()
         self.setWidget(body)
-        layout = stack(body, margins=CONTENT_MARGINS, spacing=15)
+        layout = body.flow
         host.heading(layout, "Discover", subtitle="")
         for name in ("Discover", "Radio", "Music servers", "Links"):
             self.tabs[name] = button(host.text("Search" if name == "Discover" else name),
@@ -36,7 +36,7 @@ class ExplorePage(QScrollArea):
         tabs.setMaximumWidth(host.ui_size(485))
         stack(tabs, margins=3).addWidget(ActionGrid(list(self.tabs.values()), columns=len(self.tabs)))
         layout.addWidget(tabs)
-        self.deck = QStackedWidget()
+        self.deck = PageStack()
         self.deck.setObjectName("exploreDeck")
         panel = QFrame()
         panel.setObjectName("glassPanel")
@@ -381,16 +381,13 @@ class ServersPage(QWidget):
         self.host = host
         self.browser = None
         self.layout = stack(self, spacing=8)
-        tools = QGridLayout()
         self.select = ChoiceBox()
         self.select.setAccessibleName(host.text("Music server"))
-        tools.addWidget(self.select, 0, 0, 1, 2)
+        self.layout.addWidget(self.select)
         self.browse = button(host.text("Browse server"), lambda: self.open_profile(self.select.currentData()), style="primary")
-        tools.addWidget(self.browse, 1, 0)
-        tools.addWidget(button(host.text("Connect music server…"), self.connect_server, style="flat"), 1, 1)
+        connect = button(host.text("Connect music server…"), self.connect_server, style="flat")
         self.playlists = button(host.text("Import server playlist…"), self.import_playlist, style="flat")
-        tools.addWidget(self.playlists, 2, 0, 1, 2)
-        self.layout.addLayout(tools)
+        self.layout.addWidget(ActionGrid([self.browse, connect, self.playlists]))
         self.body = QWidget()
         self.contents = stack(self.body, spacing=5)
         self.layout.addWidget(self.body, 1)

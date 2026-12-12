@@ -871,14 +871,17 @@ class Catalog:
             "title": "album COLLATE NOCASE, credit COLLATE NOCASE",
             "popular": "sum(plays) DESC, max(last_played) DESC",
         }.get(sort, "max(added) DESC, max(id) DESC")
+        # Avoid lowercasing and concatenating every row when simply browsing.
+        match = " AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0" if search else ""
+        params = (search,) if search else ()
         return self.query(f"""
             SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(COALESCE(NULLIF(custom_artwork,''),artwork)), count(*)
-            FROM tracks WHERE missing=0 AND server_id='' AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
+            FROM tracks WHERE missing=0 AND server_id='' AND album<>''{match}
               AND (? IS NULL OR instr(' · '||artist||' · ', ' · '||?||' · ')>0 OR album_artist=?)
             GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
-        """, (search, artist, artist, artist, limit, offset))
+        """, (*params, artist, artist, artist, limit, offset))
 
-    def groups(self, field, limit=PAGE, offset=0):
+    def groups(self, field, limit=PAGE, offset=0, *, with_art=False):
         if field == "folder":
             # Strip the basename without imposing a filesystem query per indexed track.
             with closing(self.connect()) as db:
@@ -887,15 +890,24 @@ class Catalog:
                     GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
         if field not in ("artist", "genre"):
             return []
-        return self.query(f"""WITH RECURSIVE tokens(id, name, rest) AS (
-                SELECT id, '', {field}||' · ' FROM tracks WHERE missing=0 AND server_id=''
+        # Carry only the candidate track ID, then resolve one cover per group.
+        # A newer track without art must not hide an earlier usable cover.
+        candidate = ", CASE WHEN custom_artwork<>'' OR artwork<>'' THEN id END" if with_art else ""
+        column = ", cover_id" if with_art else ""
+        cover = """, coalesce((SELECT coalesce(nullif(custom_artwork,''),artwork)
+                               FROM tracks WHERE id=grouped.art_id),'')""" if with_art else ""
+        artwork = ", max(cover_id) AS art_id" if with_art else ""
+        groups = f"""SELECT name, count(DISTINCT id) AS total{artwork} FROM tokens
+                     WHERE name IS NOT NULL AND (name<>'' OR rest='')
+                     GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?"""
+        if with_art:
+            groups = f"SELECT name, total{cover} FROM ({groups}) AS grouped ORDER BY name COLLATE NOCASE"
+        return self.query(f"""WITH RECURSIVE tokens(id, name, rest{column}) AS (
+                SELECT id, NULL, {field}||' · '{candidate} FROM tracks WHERE missing=0 AND server_id=''
                 UNION ALL
-                SELECT id, substr(rest,1,instr(rest,' · ')-1), substr(rest,instr(rest,' · ')+3)
+                SELECT id, substr(rest,1,instr(rest,' · ')-1), substr(rest,instr(rest,' · ')+3){column}
                 FROM tokens WHERE rest<>''
-            )
-            SELECT name, count(DISTINCT id) FROM tokens
-            WHERE name<>'' OR rest='' AND id IN (SELECT id FROM tracks WHERE {field}='')
-            GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset))
+            ) {groups}""", (limit, offset))
 
     def playlist_items(self, key):
         return self.query(f"""SELECT p.id,coalesce(p.track,-p.station),coalesce(t.title,r.name),

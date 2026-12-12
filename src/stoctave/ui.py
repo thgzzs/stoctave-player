@@ -17,7 +17,6 @@ from .library import PAGE, clock
 
 TRACK_DRAG = "application/x-stoctave-track-ids"
 QUEUE_DISPLAY = Qt.ItemDataRole.UserRole + 1
-CONTENT_MARGINS = (20, 17, 20, 16)
 SANS_FAMILIES = ("Geist", "Inter", "Segoe UI", "DejaVu Sans")
 MONO_FAMILIES = ("Geist Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono")
 PAGE_TITLE = (24, 600)
@@ -174,36 +173,34 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     scale = 9 if density == "Compact" else 11
     soft_line = blend(c["bg"], c["line"], .68).name()
     surface_edge = blend(c["line"], c["text"], .11).name()
-    control_top = blend(c["raised"], c["accent"], .045).name()
-    play_highlight = blend(c["accent"], c["on_accent"], .11).name()
     play_shadow = blend(c["accent"], c["bg"], .18).name()
     active_control = blend(c["raised"], c["accent"], .16).name()
-    pill = round((scale + 7) * text_scale / 100)
+    pill = round(8 * text_scale / 100)
     close_hover = '#f8cbd5' if _luminance(c['bg']) > .5 else '#602940'
     sheet = f"""
     QWidget {{ color:{c['text']}; font-family:{sans}; font-size:13px; }}
     QMainWindow {{ background:transparent; }}
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
     QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
-    QFrame#tabs {{ background:{c['rail']}; border:1px solid {soft_line}; border-radius:12px; }}
+    QFrame#tabs {{ background:transparent; border:0; }}
     QFrame#glassPanel {{ background:transparent; border:1px solid {soft_line}; border-radius:15px; }}
     QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
-    QLabel#wordmark {{ font-size:25px; font-weight:750; }}
+    QLabel#wordmark {{ font-size:22px; font-weight:700; }}
     QLabel#heading {{ {font_style(PAGE_TITLE)} }}
-    QLabel#heroTitle {{ font-size:30px; font-weight:760; }}
-    QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
+    QLabel#heroTitle {{ font-size:28px; font-weight:650; }}
+    QLabel#featureTitle {{ font-size:21px; font-weight:650; }}
     QLabel#lyric {{ font-size:17px; font-weight:650; }}
-    QLabel#section {{ font-size:19px; font-weight:710; }}
+    QLabel#section {{ font-size:18px; font-weight:600; }}
     QLabel#strong {{ font-weight:700; }}
     QLabel#trackTitle {{ {font_style(TRACK_TITLE)} }}
     QLabel#trackMeta {{ {font_style(TRACK_META)} color:{c['dim']}; }}
     QLabel#tertiary {{ {font_style(TERTIARY)} color:{c['dim']}; }}
     QLabel#mono {{ font-family:{mono}; {font_style(READOUT)} color:{c['dim']}; }}
-    QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['raised']}); border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; {font_style(CONTROL)} }}
+    QPushButton {{ background:{c['raised']}; border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; {font_style(CONTROL)} }}
     QPushButton:hover {{ background:{c['hover']}; }}
     QLineEdit:focus {{ border:1px solid {c['accent']}; }}
     QPushButton:disabled {{ color:{c['dim']}; }}
@@ -215,9 +212,9 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
     QPushButton#flat[readout="true"] {{ font-family:{mono}; {font_style(READOUT)} }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; {font_style(NAVIGATION)} }}
-    QPushButton#tab {{ padding:{scale-4}px 3px; }}
+    QPushButton#tab {{ padding:{scale-4}px 5px; }}
     QPushButton#nav, QPushButton#tab {{ border-radius:{pill}px; }}
-    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border:1px solid {c['line']}; border-radius:{pill}px; }}
+    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"] {{ background:{active_control}; color:{c['accent']}; border:1px solid transparent; border-radius:{pill}px; }}
     QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton[keyboardFocus="true"], QPushButton#flat[keyboardFocus="true"], QPushButton#nav[keyboardFocus="true"],
@@ -225,7 +222,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#icon {{ padding:0; }}
     QPushButton#icon[transportToggle="true"][chosen="true"] {{ background:{active_control}; border-color:{c['accent']}; }}
     QPushButton#icon[windowClose="true"]:hover {{ background:{close_hover}; }}
-    QPushButton#round {{ background:qradialgradient(cx:.32,cy:.15,radius:.91,fx:.32,fy:.15,stop:0 {play_highlight},stop:.49 {c['accent']},stop:1 {play_shadow}); border:2px solid {blend(c['accent'], c['rim'], .45).name()}; border-bottom-color:{blend(c['accent'], c['line'], .65).name()}; padding:0; border-radius:20px; }}
+    QPushButton#round {{ background:{c['accent']}; border:2px solid transparent; padding:0; border-radius:20px; }}
     QPushButton#round:hover, QPushButton#round[keyboardFocus="true"] {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
     QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
@@ -256,8 +253,8 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QCheckBox::indicator:checked {{ background:{c['accent']}; border:3px solid {c['panel']}; }}
     QHeaderView {{ background:{c['panel']}; }}
     QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
-    QTableView {{ background:{c['rail']}; alternate-background-color:{c['panel']}; border:1px solid {soft_line}; border-radius:10px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
-    QTableView::item {{ padding-left:9px; padding-right:9px; border-bottom:1px solid {soft_line}; }}
+    QTableView {{ background:{c['rail']}; alternate-background-color:{blend(c["rail"], c["panel"], .44).name()}; border:1px solid {soft_line}; border-radius:10px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
+    QTableView::item {{ padding-left:9px; padding-right:9px; border:0; }}
     QListWidget {{ border:1px solid {soft_line}; border-radius:10px; outline:0; }}
     QListWidget::item {{ padding:8px; border-radius:{round(15 * text_scale / 100)}px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
@@ -340,7 +337,7 @@ class Canvas(QWidget):
             return
         radius = max(bounds.width() * .68, 1)
         wash = QRadialGradient(QPointF(bounds.width() * .45, -bounds.height() * .06), radius)
-        wash.setColorAt(0, QColor(self.colors["canvas"]))
+        wash.setColorAt(0, blend(base, self.colors["canvas"], .36))
         wash.setColorAt(1, base)
         painter.fillRect(bounds, wash)
 
@@ -419,46 +416,15 @@ class GlassPanel(QFrame):
         box = QRectF(self.rect()).adjusted(inset, .7, -inset, -inset - .7)
         if box.isEmpty():
             return
-        if self.floating:
-            painter.setPen(Qt.PenStyle.NoPen)
-            for spread, opacity in ((4, 16), (3, 22), (2, 32), (1, 45)):
-                shadow = box.translated(0, 1.5).adjusted(-spread, -spread / 2, spread, spread / 2)
-                painter.setBrush(QColor(0, 0, 0, opacity))
-                painter.drawRoundedRect(shadow, self.radius + spread, self.radius + spread)
-        edge = QPainterPath()
-        edge.addRoundedRect(box, self.radius, self.radius)
-        base = self.colors["panel"]
-        end = box.bottomLeft() if self.vertical else box.bottomRight()
-        surface = QLinearGradient(box.topLeft(), end)
-        for position, shade in ((0, blend(base, self.tint, .28 if self.bright else .17)),
-                                (.54, blend(base, self.tint, .11)),
-                                (1, blend(base, self.colors["bg"], .38))):
-            shade.setAlpha(self.opacity)
-            surface.setColorAt(position, shade)
-        painter.fillPath(edge, surface)
-        if self.colors["bg"] != "#000000":
-            center = QPointF(box.left() + box.width() * .25, box.top() - box.height() * .06)
-            light = QRadialGradient(center, max(box.width() * .65, box.height() * .55))
-            highlight = QColor(255, 255, 255, 22 if self.bright else 13)
-            light.setColorAt(0, highlight)
-            highlight.setAlpha(0)
-            light.setColorAt(1, highlight)
-            painter.fillPath(edge, light)
-        outline = QLinearGradient(box.topLeft(), box.bottomRight())
-        outline.setColorAt(0, blend(self.colors["line"], self.colors["rim"], .51 if self.bright else .33))
-        outline.setColorAt(.35, blend(self.colors["line"], self.tint, .24))
-        outline.setColorAt(.66, QColor(self.colors["line"]))
-        outline.setColorAt(1, blend(self.colors["line"], self.colors["bg"], .30))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QBrush(outline), 1))
-        painter.drawPath(edge)
-        inner = box.adjusted(1.2, 1.2, -1.2, -1.2)
-        reflection = QLinearGradient(inner.topLeft(), inner.bottomLeft())
-        reflection.setColorAt(0, QColor(255, 255, 255, 30 if self.bright else 15))
-        reflection.setColorAt(.60, QColor(255, 255, 255, 0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QBrush(reflection), 1))
-        painter.drawRoundedRect(inner, self.radius - 1, self.radius - 1)
+        base = self.colors["rail" if self.vertical else "panel"]
+        surface = QLinearGradient(box.topLeft(), box.bottomRight())
+        for position, amount in ((0, .12 if self.bright else .05), (1, .015)):
+            color = blend(base, self.tint, amount)
+            color.setAlpha(self.opacity)
+            surface.setColorAt(position, color)
+        painter.setBrush(surface)
+        painter.setPen(QPen(blend(base, self.colors["line"], .55), 1))
+        painter.drawRoundedRect(box, self.radius, self.radius)
 
 
 # Normal, custom icons use the same 24-unit artwork grid.
@@ -579,6 +545,7 @@ class ElidedLabel(QLabel):
 
     def set_full_text(self, text):
         self.full_text = text
+        self.setToolTip(text)
         self.setAccessibleName(text)
         self.setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
 
@@ -627,6 +594,8 @@ class FocusButton(QPushButton):
         if shaped:
             bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
             radius = min(bounds.width(), bounds.height()) / 2
+            if self.objectName() in ("nav", "tab"):
+                radius = min(radius, 9)
             path = QPainterPath()
             path.addRoundedRect(bounds, radius, radius)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -636,7 +605,7 @@ class FocusButton(QPushButton):
         if shaped:
             painter.restore()
             focus = self.property("keyboardFocus")
-            if focus or self.property("chosen"):
+            if focus or (self.property("chosen") and self.objectName() == "icon"):
                 palette = self.palette()
                 edge = palette.color(QPalette.ColorRole.Highlight) if focus else blend(
                     palette.color(QPalette.ColorRole.Button), palette.color(QPalette.ColorRole.ButtonText), .15)
@@ -666,34 +635,22 @@ class FocusButton(QPushButton):
 
 
 class AlbumCard(FocusButton):
-    def __init__(self, colors, backdrop):
+    """The cover is the tile. Add a surface only on hover or keyboard focus."""
+
+    def __init__(self, colors):
         super().__init__()
         self.colors = colors
-        self.backdrop = backdrop
         self.setMouseTracking(True)
 
     def paintEvent(self, event):
+        focus = self.property("keyboardFocus")
+        if not focus and not self.underMouse():
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        shape = QPainterPath()
-        shape.addRoundedRect(box, 14, 14)
-        painter.save()
-        painter.setClipPath(shape)
-        base = QColor(self.colors["raised"] if self.underMouse() else self.colors["panel"])
-        painter.fillPath(shape, base)
-        if not self.backdrop.isNull():
-            paint_cover(painter, box, self.backdrop)
-            shade = QLinearGradient(box.topLeft(), box.bottomLeft())
-            for position, opacity in ((0, 122), (.52, 166), (1, 242)):
-                layer = QColor(base)
-                layer.setAlpha(min(255, opacity + (20 if _luminance(base) > .5 else 0)))
-                shade.setColorAt(position, layer)
-            painter.fillPath(shape, shade)
-        painter.restore()
-        painter.setPen(QPen(QColor(self.colors["accent" if self.property("keyboardFocus") else "line"]), 1))
-        painter.drawPath(shape)
-        painter.end()
+        painter.setBrush(QColor(self.colors["hover"]))
+        painter.setPen(QPen(QColor(self.colors["accent"]), 1) if focus else Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
 
 
 class NavButton(FocusButton):
@@ -988,7 +945,6 @@ class Artwork:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.ambient_art = OrderedDict()
-        self.backdrops = OrderedDict()
         self.tint = "#65d9bc"
         self.base = "#101112"
 
@@ -997,16 +953,6 @@ class Artwork:
             self.tint, self.base = colors["tint"], colors["bg"]
             self.cache.clear()
             self.cache_bytes = 0
-
-    def backdrop(self, key):
-        if not key:
-            return QPixmap()
-        if key not in self.backdrops:
-            self.backdrops[key] = soft_artwork(self.directory / key)
-            if len(self.backdrops) > 48:
-                self.backdrops.popitem(last=False)
-        self.backdrops.move_to_end(key)
-        return self.backdrops[key]
 
     def get(self, key, title, size, ratio=1.0):
         physical = max(1, round(size * ratio))
@@ -1184,7 +1130,8 @@ class CoverLabel(QLabel):
         self.refresh_cover()
 
     def set_square(self, size):
-        self.setFixedSize(size, size)
+        if self.width() != size or self.height() != size:
+            self.setFixedSize(size, size)
 
     def refresh_cover(self):
         state = self.key, self.title, min(self.width(), self.height()), self.devicePixelRatioF()
@@ -1224,6 +1171,9 @@ class ActionGrid(QWidget):
     def __init__(self, controls, *, columns=3, compact=False):
         super().__init__()
         self.controls = controls
+        for control in controls:
+            if control.objectName() in ("tab", "nav"):
+                control.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.maximum_columns = min(len(controls), columns)
         self.columns = 0
         self.compact = compact
@@ -1251,10 +1201,18 @@ class ActionGrid(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.fit(event.size().width())
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "grid"):
+            self.fit(self.width())
+
+    def fit(self, width):
         for columns in range(self.maximum_columns, 0, -1):
             sizes = [max(control.sizeHint().width() for control in self.controls[index::columns])
                      for index in range(columns)]
-            if columns == 1 or sum(sizes) + (columns - 1) * self.grid.spacing() <= event.size().width():
+            if columns == 1 or sum(sizes) + (columns - 1) * self.grid.spacing() <= width:
                 self.reflow(columns)
                 break
 
@@ -1314,11 +1272,13 @@ class AlbumGrid(QWidget):
     def __init__(self, tiles, preferred):
         super().__init__()
         self.tiles = tiles
+        self.grid_limit = 272
         self.preferred = preferred
+        self.edge = None
         self.columns = 0
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(9)
+        self.grid.setSpacing(6)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.reflow(0)
 
@@ -1329,6 +1289,8 @@ class AlbumGrid(QWidget):
         gap = self.grid.spacing()
         columns = min(len(self.tiles), 12, max(1, (width + gap) // (self.preferred + gap)))
         if columns != self.columns:
+            self.setMaximumWidth(self.grid_limit * columns + gap * (columns - 1) if columns == len(self.tiles)
+                                 else 16_777_215)
             for tile, _ in self.tiles:
                 self.grid.removeWidget(tile)
             for index in range(max(columns, self.columns)):
@@ -1336,8 +1298,11 @@ class AlbumGrid(QWidget):
             for index, (tile, _) in enumerate(self.tiles):
                 self.grid.addWidget(tile, index // columns, index % columns)
             self.columns = columns
-        edge = max(48, min(192, (width - gap * (columns - 1)) // columns - 16))
-        edge = edge // 8 * 8
+        edge = max(48, min(256, (width - gap * (columns - 1)) // columns - 16))
+        edge = edge // 4 * 4
+        if self.edge == edge:
+            return
+        self.edge = edge
         for tile, cover in self.tiles:
             cover.set_square(edge)
             tile.setMinimumHeight(edge + 24 + tile.fontMetrics().height() * 2)
@@ -1790,6 +1755,7 @@ class TrackModel(QAbstractTableModel):
         self.translate = translate
         self.album_view = album_view
         self.show_track_credit = show_track_credit
+        self.cover_size = max(24, min(42, scaled_text(29, text_scale)))
         meta = role_font(TRACK_META, text_scale)
         self.fonts = (role_font(TERTIARY, text_scale, MONO_FAMILIES),
                       role_font(TRACK_TITLE, text_scale), meta, meta, role_font(READOUT, text_scale, MONO_FAMILIES))
@@ -1870,7 +1836,9 @@ class TrackModel(QAbstractTableModel):
                 case 4:
                     return self.translate("Live") if track.live else clock(track.duration)
         if role == Qt.ItemDataRole.DecorationRole and col == 1:
-            return self.artwork.get(track.artwork, track.album or track.title, 29)
+            view = self.parent()
+            ratio = view.devicePixelRatioF() if isinstance(view, QWidget) else 1.
+            return self.artwork.get(track.artwork, track.album or track.title, self.cover_size, ratio)
         if role == Qt.ItemDataRole.ForegroundRole:
             return QColor(self.colors["accent"] if track.id == self.active and col <= 1 else self.colors["text"] if col == 1 else self.colors["dim"])
         if role == Qt.ItemDataRole.ToolTipRole:
@@ -2021,13 +1989,19 @@ class TrackTable(QTableView):
         self.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         width = self.viewport().width()
         model = self.model()
-        for column, hidden in ((3, not model.show_track_credit or model.album_view or width < 630),
-                               (2, not model.show_track_credit or width < 340)):
-            if self.isColumnHidden(column) != hidden:
-                self.setColumnHidden(column, hidden)
-        artist_share = .23 if width >= 630 or model.album_view else .32
-        self.horizontalHeader().resizeSection(2, round(width * artist_share))
-        self.horizontalHeader().resizeSection(3, round(width * .25))
+        # The title gets first use of the space after the number and duration.
+        # Scale thresholds with the actual metadata font and available columns.
+        free = width - self.columnWidth(0) - self.columnWidth(4)
+        unit = QFontMetrics(model.fonts[2]).horizontalAdvance("M")
+        artist = model.show_track_credit and free >= 22 * unit + model.cover_size
+        album = artist and not model.album_view and free >= 43 * unit + model.cover_size
+        for column, visible, share in ((3, album, .28), (2, artist, .24 if album else .34)):
+            if self.isColumnHidden(column) == visible:
+                self.setColumnHidden(column, not visible)
+            if visible:
+                wanted = round(free * share)
+                if self.columnWidth(column) != wanted:
+                    self.horizontalHeader().resizeSection(column, wanted)
 
 
 def table(model, compact):
@@ -2043,10 +2017,10 @@ def table(model, compact):
     widget.setAlternatingRowColors(True)
     widget.setWordWrap(False)
     widget.setTextElideMode(Qt.TextElideMode.ElideRight)
-    widget.setIconSize(QSize(29, 29))
+    widget.setIconSize(QSize(model.cover_size, model.cover_size))
     widget.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
     widget.verticalHeader().setVisible(False)
-    widget.verticalHeader().setDefaultSectionSize(max(38 if compact else 44, QFontMetrics(model.fonts[1]).height() + 15))
+    widget.verticalHeader().setDefaultSectionSize(max(38 if compact else 44, model.cover_size + (8 if compact else 14)))
     header = widget.horizontalHeader()
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
     for col in (2, 3):

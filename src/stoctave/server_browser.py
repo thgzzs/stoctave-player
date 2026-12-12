@@ -131,10 +131,10 @@ class ServerBrowser(QDialog):
         layout = stack(self, margins=0 if embedded else 16, spacing=8)
         source = label(client.profile.name, "section")
         source.setTextFormat(Qt.TextFormat.PlainText)
+        source.setWordWrap(True)
         source.setToolTip(client.profile.url)
         layout.addWidget(source)
-        tabs = QWidget()
-        row = stack(tabs, horizontal=True, spacing=5)
+        tabs = []
         self.tabs = {}
         self.album_views = None
         if not discovery and not search_only:
@@ -143,15 +143,14 @@ class ServerBrowser(QDialog):
             for page in BROWSE_VIEWS:
                 views.addItem(host.text(page), page)
             views.activated.connect(lambda index: self.change_page(views.itemData(index)))
-            row.addWidget(views)
+            tabs.append(views)
         for name in (() if discovery or search_only else ("Artists", "Search")):
             control = button(host.text(name), lambda _checked=False, page=name: self.change_page(page), style="nav")
-            row.addWidget(control)
+            tabs.append(control)
             self.tabs[name] = control
-        row.addStretch()
-        if not discovery and not search_only:
-            row.addWidget(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
-            layout.addWidget(tabs)
+        if tabs:
+            tabs.append(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
+            layout.addWidget(ActionGrid(tabs, columns=4, compact=True))
         self.search_row = QWidget()
         query_tools = stack(self.search_row, horizontal=True, spacing=6)
         self.query = QLineEdit()
@@ -165,6 +164,7 @@ class ServerBrowser(QDialog):
         layout.addWidget(self.search_row)
         self.heading = label("", "caption")
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.heading.setWordWrap(True)
         layout.addWidget(self.heading)
         body = QWidget()
         self.results = stack(body, spacing=5)
@@ -173,28 +173,25 @@ class ServerBrowser(QDialog):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        footer = QWidget()
-        row = stack(footer, horizontal=True, spacing=5)
+        footer = []
         self.back = button(host.text("Back"), self.go_back, style="flat")
         self.previous = button(host.text("Previous page"), lambda: self.step(-1), style="flat")
         self.forward = button(host.text("Next page"), lambda: self.step(1), style="flat")
-        for control in (self.back, self.previous, self.forward):
-            row.addWidget(control)
-        if discovery or search_only:
-            self.back.hide()
-        row.addStretch()
+        if not (discovery or search_only):
+            footer.append(self.back)
+        footer.extend((self.previous, self.forward))
         retry = button(host.text("Retry"), self.refresh, style="flat")
         close = button(host.text("Close"), self.accept, style="flat")
         for control in (self.back, self.previous, self.forward, retry, close, *self.tabs.values()):
             control.setAutoDefault(False)
-        row.addWidget(retry)
+        footer.append(retry)
         if embedded:
             self.cancel_search = button(host.text("Cancel"), self.cancel_request, style="flat")
             self.cancel_search.hide()
-            row.addWidget(self.cancel_search)
+            footer.append(self.cancel_search)
         else:
-            row.addWidget(close)
-        layout.addWidget(footer)
+            footer.append(close)
+        layout.addWidget(ActionGrid(footer, columns=len(footer), compact=True))
         self.history = []
         self.loading = False
         self.page = (("Album", {"id": album_id}, "", 0) if album_id
