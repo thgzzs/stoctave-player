@@ -1,0 +1,47 @@
+name: Folder metadata checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/scan_metadata.py', '.github/workflows/scan-metadata.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare fixtures and instrumented polling build
+        run: |
+          baseline=d47f09faaa4c94bb643f0e0b8dd317ddb4c63c5d
+          git fetch --no-tags --depth=1 origin "$baseline"
+          mkdir polling
+          git archive "$baseline" src | tar -x -C polling
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-venv python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad ffmpeg strace sysstat
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/pip install '.[screenshots]'
+          .venv/bin/python tools/fixtures.py "$RUNNER_TEMP/music"
+      - name: Compare one full polling interval with event monitoring
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          uname -sr
+          lscpu | grep 'Model name'
+          findmnt -no FSTYPE -T "$RUNNER_TEMP/music"
+          pids=()
+          for mode in idle playing; do
+            for source in polling/src src; do
+              expected=0
+              if [[ $source == polling/src ]]; then expected=1; fi
+              PYTHONPATH="$PWD/$source" .venv/bin/python tools/scan_metadata.py "$RUNNER_TEMP/music" "$mode" "$expected" &
+              pids+=("$!")
+            done
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"

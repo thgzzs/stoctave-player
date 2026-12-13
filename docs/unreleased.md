@@ -2,6 +2,13 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.10.0
+
+[Release notes](release-0.10.0.md)
+
+- [Session-only sharing controls](history-sync.md) route eligible server plays to Subsonic or directly to ListenBrainz. One bounded queue keeps original timestamps and holds ambiguous submissions for review.
+- Server quality preferences apply to the next stream. [Flatpak](flatpak.md) runs in separate CI with offline startup and playback measurements.
+
 ## Stoctave 0.9.0
 
 [Release notes](release-0.9.0.md)

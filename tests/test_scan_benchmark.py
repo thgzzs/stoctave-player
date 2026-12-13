@@ -10,6 +10,19 @@ from tools.scan_benchmark import events, summarize
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_metadata_trace_separates_library_and_catalog(self):
+        from tools.scan_metadata import metadata_counts
+
+        root = Path("scratch")
+        music = Path("collection")
+        lines = [f'openat("{music}/startup")', f'openat("{root / "trace-start"}")',
+                 f'getdents64(7<{music}>, ...)', f'openat("{root / "profile" / "library.sqlite3-wal"}")',
+                 f'statx("{music}/album")', 'stat("unrelated")', f'openat("{root / "trace-end"}")',
+                 f'openat("{music}/shutdown")']
+        self.assertEqual(metadata_counts(lines, root, music),
+                         {"music": {"getdents64": 1, "statx": 1}, "catalog": {"openat": 1}})
+
+
     def test_scan_windows_use_elapsed_time_and_successful_pairs(self):
         rows = [dict(monotonic_ns=t, cpu=cpu, rss=memory, read_chars=chars, read_bytes=0, other_count=other)
                 for t, cpu, memory, chars, other in [(0, 0, 12, 10, 2), (2_000_000_000, 1, 16, 510, 8),

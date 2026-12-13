@@ -5,6 +5,36 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Server streaming quality": "Qualidade de transmissão do servidor",
+    "Applies on the next stream. The server may ignore this request.":
+        "Vale para a próxima transmissão. O servidor pode ignorar o pedido.",
+    "Streaming quality saved for the next stream.": "Qualidade salva para a próxima transmissão.",
+    "Requested up to {rate} kbps": "Solicitado até {rate} kbps",
+    "Reported {rate} kbps": "Informado {rate} kbps",
+    "Bitrate unverified": "Taxa de bits não verificada",
+    "Listening history sync": "Sincronizar histórico",
+    "Listening history sync…": "Sincronizar histórico…",
+    "Send to server": "Enviar ao servidor",
+    "Send directly to ListenBrainz": "Enviar diretamente ao ListenBrainz",
+    "Also share Now Playing while listening": "Também compartilhar a faixa em reprodução",
+    "No pending listens": "Nenhuma reprodução pendente",
+    "Pending listens": "Reproduções pendentes",
+    "ListenBrainz disconnected": "ListenBrainz desconectado",
+    "Connect to ListenBrainz first.": "Conecte o ListenBrainz primeiro.",
+    "Retry selected listen…": "Reenviar reprodução selecionada…",
+    "Check your history first. Retrying a listen that was accepted may create a duplicate. Retry?":
+        "Confira o histórico primeiro. Reenviar uma reprodução já aceita pode duplicá-la. Reenviar?",
+    "Server history paused. Sign in again.": "Histórico no servidor pausado. Entre novamente.",
+    "Server history paused. Permission denied.": "Histórico no servidor pausado. Permissão negada.",
+    "This server does not support listening history.": "Este servidor não aceita o envio de histórico.",
+    "Connect to share artist, title, album, start time and recording ID for eligible plays. "
+    "Tokens and sharing choices last only for this session. Pending listens stay on this device.":
+        "Conecte para compartilhar artista, faixa, álbum, início e ID da gravação de reproduções elegíveis. "
+        "O token e as opções valem para esta sessão. As pendências ficam neste dispositivo.",
+    "Choose one route per server for new plays. A server may forward listens to other services. "
+    "Reconnect to the original destination to resume pending uploads.":
+        "Escolha um destino por servidor para novas reproduções. O servidor pode repassá-las a outros serviços. "
+        "Reconecte ao destino original para retomar envios pendentes.",
     "Open album": "Abrir álbum", "Resume": "Retomar", "TRACK": "FAIXA",
     "Saved stations": "Estações salvas", "File details": "Detalhes do arquivo",
     "Sample rate": "Taxa de amostragem", "Bit depth": "Profundidade de bits", "Channels": "Canais",

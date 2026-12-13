@@ -24,6 +24,7 @@ jobs:
           flatpak build-bundle repo stoctave-pilot.flatpak io.github.thgzzs.Stoctave
           stat -c '%s bundle bytes' stoctave-pilot.flatpak
           du -sb build-dir/files
+          du -ah build-dir/files | sort -rh | head -30 || true
           flatpak info --user io.github.thgzzs.Stoctave
       - name: Measure offline startup and verify software playback
         run: |
@@ -31,3 +32,8 @@ jobs:
             flatpak run --user --unshare=network --env=QT_QPA_PLATFORM=offscreen --command=python3 \
               io.github.thgzzs.Stoctave - < packaging/flatpak/check.py
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stoctave-Flatpak-pilot
+          path: stoctave-pilot.flatpak
+          retention-days: 7

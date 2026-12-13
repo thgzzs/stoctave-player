@@ -197,6 +197,7 @@ class Window(QMainWindow):
         self.lyrics = []
         self.server_passwords = {}
         self.server_clients = {}
+        self.stream_cap = 0
         self.server_pending = None
         self.failed_server_key = None
         self.server_connect_by = None
@@ -1820,6 +1821,7 @@ class Window(QMainWindow):
         tint = self.art.ambient(self.current.artwork) if self.current and self.inspect_view == "Playing" else self.colors()["tint"]
         self.inspector.set_tint(tint, animate=self.motion_enabled())
         self.output_label = None
+        self.stream_label = None
         self.processing_label = None
         self.inspector_cover = None
         self.inspector_scroll = None
@@ -1851,6 +1853,16 @@ class Window(QMainWindow):
         # can repeatedly make the scrollbar appear and disappear near a fit.
         available = scroll.contentsRect().width() - scroll.verticalScrollBar().sizeHint().width()
         return max(1, min(330, available))
+
+    def stream_description(self):
+        if self.current.server_id == "audius":
+            return self.text("Audius stream")
+        request = (self.text("Requested up to {rate} kbps").format(rate=self.stream_cap)
+                   if self.stream_cap else self.text("Original audio requested"))
+        rate = self.engine.remote_bitrate
+        actual = (self.text("Reported {rate} kbps").format(rate=round(rate / 1000))
+                  if rate else self.text("Bitrate unverified"))
+        return f"{request} · {actual}"
 
     def playing_panel(self):
         track = self.current
@@ -1904,8 +1916,9 @@ class Window(QMainWindow):
                 f"{track.depth}-bit" if track.depth else "", f"{track.channels} ch" if track.channels else "",
             ) if part)
             if track.server_id:
-                inside.addWidget(label(self.text("Audius stream" if track.server_id == "audius" else "Original audio requested"),
-                                       "muted"))
+                self.stream_label = label(self.stream_description(), "muted")
+                self.stream_label.setWordWrap(True)
+                inside.addWidget(self.stream_label)
             elif source and not self.companion_inspector:
                 source_line = label(source, "strong")
                 source_line.setWordWrap(True)
@@ -2121,6 +2134,7 @@ class Window(QMainWindow):
         self.radio_now = ("", "")
         self.server_pending = self.server_connect_by = None
         self.failed_server_key = None
+        self.stream_cap = 0
         if track and track.server_id:
             self.engine.stop()
             self.queue.current = key
@@ -2324,6 +2338,10 @@ class Window(QMainWindow):
                     self.update_transport()
                     if self.inspect_view == "Playing":
                         self.update_inspector()
+            elif event == "server-seekable":
+                self.seekbar.setEnabled(self.can_seek())
+            elif event == "server-bitrate" and self.current and self.stream_label:
+                self.stream_label.setText(self.stream_description())
             elif event == "server-ready" and self.current and self.current.server_id:
                 self.server_connect_by = None
                 self.notify("")
@@ -2380,15 +2398,17 @@ class Window(QMainWindow):
                 self.position = current_position
             if (self.is_playing and not self.counted and (not self.current.server_id or self.engine.remote_ready)
                     and self.position >= min(1000, self.current.duration // 2 or 1000)):
-                event = self.db.mark_played(self.current.id)
+                event = self.db.mark_played(self.current.id, self.listenbrainz.listen.playback_id
+                                            if self.listenbrainz else "")
                 if self.listenbrainz:
-                    self.listenbrainz.event = event
+                    self.listenbrainz.history_event = event
                 self.counted = True
             self.refresh_clock()
             now = time.monotonic()
-            if self.listenbrainz:
+            if self.listenbrainz and self.listenbrainz.routes:
                 self.listenbrainz.observe(self.current, self.position, now,
-                    self.is_playing and (not self.current.server_id or self.engine.remote_ready))
+                    self.is_playing and not self.engine.buffering and self.engine.pending_seek is None
+                    and (not self.current.server_id or self.engine.remote_ready))
             if self.output_label and self.output_label.isVisible() and now - self.signal_polled_at >= .5:
                 self.signal_polled_at = now
                 value = self.engine.signal_format() or "Negotiated sink input unavailable"
@@ -2512,7 +2532,7 @@ class Window(QMainWindow):
     def seek(self, position):
         if self.can_seek() and not self.closing:
             if self.listenbrainz:
-                self.listenbrainz.listen.previous = None
+                self.listenbrainz.silence()
             position = max(0, min(position, self.current.duration))
             previous_position = self.position
             if self.engine.wanted == playback.Gst.State.NULL:
@@ -2552,6 +2572,8 @@ class Window(QMainWindow):
         if self.engine.wanted == playback.Gst.State.NULL:
             self.reopen_current(offset=self.position)
             return
+        if self.listenbrainz:
+            self.listenbrainz.silence()
         self.is_playing = not self.is_playing
         self.engine.set_playing(self.is_playing)
         if not self.is_playing:
@@ -2961,6 +2983,9 @@ class Window(QMainWindow):
         if profile is None:
             self.server_failed("The profile for this music server is unavailable.")
             return
+        from .navidrome import bitrate_for
+
+        self.stream_cap = bitrate_for(self.db, profile.id)
         self.server_connect_by = time.monotonic() + 12
         self.notify("Connecting to the music server…")
         if password := self.server_passwords.get(profile):
@@ -2996,10 +3021,11 @@ class Window(QMainWindow):
         from .server_browser import connection_for
 
         client = connection_for(self, profile, password)
+        kbps = self.stream_cap
 
         def prepare():
             client.probe(Event())
-            return client.stream(track.remote_id)
+            return client.stream(track.remote_id, kbps)
 
         self.server_connect_by = time.monotonic() + 14
         self.resolve_server_stream(track, offset, prepare)

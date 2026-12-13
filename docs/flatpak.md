@@ -1,0 +1,19 @@
+# Flatpak pilot
+
+This is an experimental Linux build. It uses the KDE 6.11 runtime, the matching PySide base and the same Python player as the Debian package. The manifest pins Mutagen and PyGObject by SHA-256 and reuses runtime GStreamer. There is no bundled browser or separate playback engine.
+
+Build from the repository root on a Linux host with Flatpak, flatpak-builder and a user Flathub remote.
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --install --force-clean --repo=build/flatpak-repo \
+  build/flatpak-app packaging/flatpak/io.github.thgzzs.Stoctave.yml
+flatpak run io.github.thgzzs.Stoctave
+flatpak run --user --unshare=network --env=QT_QPA_PLATFORM=offscreen --command=python3 \
+  io.github.thgzzs.Stoctave - < packaging/flatpak/check.py
+```
+
+The sandbox has its own profile, read-only access to the standard Music directory, Wayland or X11, PulseAudio, optional network functions and the player's MPRIS name. For a one-off test with other files, use a read-only override such as `flatpak run --filesystem=/path/to/library:ro io.github.thgzzs.Stoctave`. The pilot does not grant general home or device access. File tag edits require a writable location. Keep production profiles separate.
+
+The [first build](https://github.com/thgzzs/stoctave-player/actions/runs/49121350817) used Stoctave 0.9.0 on Ubuntu 24.04 CI. Its bundle was 57,056,944 bytes and the application tree was 293,018,513 bytes before the additional Qt binding cleanup. Neither number includes shared runtime installation costs. Three fresh processes with networking disabled reached their first offscreen frame in 838.7, 476.5 and 487.1 ms. Peak RSS through that frame was 122,408, 122,592 and 122,532 KiB. Timing starts inside Python before importing Qt and excludes launching the sandbox. Each run used a new library, imported a generated WAV and advanced playback with a clocked software sink.
+
+The probe also found FLAC, Vorbis, Opus, WAV, HTTP, equalizer and libav AAC, APE and WMA elements. Factory discovery does not establish playback of each format. Physical output and switching, removable volumes, credential persistence, MPRIS inside the sandbox and broader decoder testing remain open. [Pilot workflow](https://github.com/thgzzs/stoctave-player/blob/main/.github/workflows/flatpak.yml)

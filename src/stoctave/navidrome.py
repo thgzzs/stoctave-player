@@ -7,13 +7,23 @@ import secrets
 from http.client import HTTPException
 from itertools import islice
 from time import monotonic
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from socket import gaierror
+from ssl import SSLCertVerificationError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .online import LookupError, APP_AGENT
+from .online import LookupError, APP_AGENT, Rejected, retry_delay
 
 SERVER_PAGE = 40
+BITRATES = (0, 96, 128, 192, 256, 320)
+
+
+def bitrate_for(catalog, profile_id):
+    value = catalog.setting("stream_kbps:" + profile_id, 0)
+    return value if type(value) is int and value in BITRATES else 0
+
+
 API_VERSIONS = ("1.16.1", "1.16.0", "1.15.0", "1.14.0", "1.13.0")
 ALBUM_LISTS = {"Albums": "alphabeticalByName", "Recently added": "newest", "Most played": "frequent",
                "Favorite albums": "starred", "Genre": "byGenre"}
@@ -83,11 +93,26 @@ class Subsonic:
         address = server_url(self.profile.url)
         return f"{address}/rest/{endpoint}.view?{urlencode(params, doseq=True)}"
 
-    def stream(self, key):
+    def stream(self, key, kbps=0):
+        if kbps and kbps in BITRATES:
+            return self.url("stream", id=key, maxBitRate=kbps, format="mp3")
         return self.url("stream", id=key, format="raw")
 
+    def scrobble(self, key, started_at_ms, canceled):
+        # Never put a credential or submission in the URL. A notification
+        # carries no listen timestamp and is never retried.
+        fields = {"id": key, "submission": "false" if started_at_ms is None else "true"}
+        if started_at_ms is not None:
+            fields["time"] = started_at_ms
+        try:
+            self.request("scrobble", canceled, form=True, **fields)
+        except Rejected:
+            raise
+        except LookupError:
+            raise Rejected("Music server did not confirm the listen.", unconfirmed=True) from None
+
     def request(self, endpoint, canceled, *, cover=False, form=False, **fields):
-        deadline = monotonic() + 12
+        deadline = monotonic() + (5 if endpoint == "scrobble" else 12)
         candidates = list(API_VERSIONS[API_VERSIONS.index(self.version):])
         for position, api in enumerate(candidates):
             reply = self.read(endpoint, canceled, deadline, api=api, cover=cover, form=form, **fields)
@@ -102,6 +127,20 @@ class Subsonic:
                 if reported in candidates[position + 1:]:
                     candidates[position + 1:] = candidates[candidates.index(reported):]
                 continue
+            if endpoint == "scrobble":
+                if reply.get("status") != "failed" or type(code) is not int:
+                    raise Rejected("Unconfirmed server response.", unconfirmed=True)
+                if code in (40, 41, 42, 43, 44):
+                    raise Rejected("Music server sign-in required.", status=401)
+                if code == 50:
+                    raise Rejected("Music server permission denied.", status=403)
+                if code == 70:
+                    raise Rejected("Music server track unavailable.", status=410)
+                if code == 0:
+                    message = remote_text(failure, "message", size=200).casefold()
+                    if not any(word in message for word in ("unsupported", "not supported", "not implemented", "unknown method")):
+                        raise Rejected("Music server rejected this attempt.")
+                raise Rejected("Music server submission unsupported.", status=405)
             if code == 20:
                 raise LookupError("This music server requires a newer Subsonic API. Check the server’s compatibility settings.")
             if code in (40, 41, 42, 43, 44, 50):
@@ -113,6 +152,8 @@ class Subsonic:
                     note in message for note in ("not implemented", "not supported", "unsupported", "unknown method")):
                 raise UnsupportedBrowse("This view is unavailable on this music server.")
             raise LookupError("The music server could not complete the request.")
+        if endpoint == "scrobble":
+            raise Rejected("Music server API version unsupported.", status=405)
         raise LookupError("The music server does not support Subsonic 1.13.0 or newer. Upgrade the server to use token sign-in.")
 
     def probe(self, canceled, *, extensions=False):
@@ -177,6 +218,8 @@ class Subsonic:
 
     def read(self, endpoint, canceled, deadline, *, api, cover=False, form=False, **fields):
         limit = 1024 * 1024 if cover else 8 * 1024 * 1024
+        if endpoint == "scrobble":
+            limit = 65_536
         if canceled.is_set():
             raise LookupError("Music server request canceled.")
         remaining = deadline - monotonic()
@@ -205,6 +248,10 @@ class Subsonic:
         except HTTPError as error:
             status = error.code
             error.close()
+            if endpoint == "scrobble":
+                delay = retry_delay(error.headers.get("Retry-After"), "Subsonic") if status in (429, 503) else 0
+                raise Rejected("Music server submission failed.", status=status, delay=delay,
+                               unconfirmed=status == 408 or status >= 500 and status not in (501, 503)) from None
             if status in (401, 403):
                 raise LookupError("The music server rejected the sign-in.") from None
             if endpoint in ("getAlbumList2", "getGenres") and status in (404, 405, 501):
@@ -214,7 +261,11 @@ class Subsonic:
             raise LookupError("The music server could not complete the request.") from None
         except LookupError:
             raise
-        except (OSError, HTTPException, ValueError):
+        except (OSError, HTTPException, ValueError) as error:
+            if endpoint == "scrobble":
+                reason = error.reason if isinstance(error, URLError) else error
+                unsent = isinstance(reason, (gaierror, ConnectionRefusedError, SSLCertVerificationError))
+                raise Rejected("Music server unreachable.", unconfirmed=not unsent) from None
             raise LookupError("The music server could not be reached. Check its address and connection.") from None
         if canceled.is_set():
             raise LookupError("Music server request canceled.")

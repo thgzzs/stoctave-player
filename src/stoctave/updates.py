@@ -283,6 +283,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.10.0", "Optional server listening history and per-server streaming quality. Choose one destination "
+                     "per server for this session. Unconfirmed listens wait for review."),
     Release("0.9.0", "The library, track details and Discover adapt to pane width and text size. "
                     "Focus mode fits the cover and credits to your window. Artist tiles use local album art."),
     Release("0.8.0", "Watched music folders use local change notifications with periodic checks for missed changes. "

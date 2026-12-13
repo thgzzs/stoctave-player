@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.9.0 release notes](docs/release-0.9.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.10.0 release notes](docs/release-0.10.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.9.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.10.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -24,6 +24,8 @@ stoctave
 The renamed Debian package is `stoctave`. Installing it replaces the older Debian package and keeps your profile. If you installed the older Python distribution into the same virtual environment, remove it before installing the new wheel.
 
 The package declares desktop and GStreamer dependencies. Install the appropriate GStreamer output plug-in for your system. The optional `gstreamer1.0-libav` package enables additional decoders, such as the FFmpeg APE and WMA decoders. Decoder availability depends on your distribution.
+
+An [experimental Flatpak build](docs/flatpak.md) is available for isolated Linux testing.
 
 ### Run from source
 
@@ -67,7 +69,9 @@ Use the system Python when creating the environment so it can see the distributi
 - **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
 - Use **Discover → Music servers** to browse a Navidrome collection by album, artist, recently added, most played, favorite albums, or genre where supported. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable. **Play local copy** can recover from a failed stream when the library has a matching file.
 - **Import server playlist** and **Copy to music server** transfer one-way Navidrome snapshots. **Radio → Station library** imports, edits and exports saved stations. **Discover → Links** keeps album and show links and can open public ListenBrainz recommendations.
-- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key. **Settings → Library → ListenBrainz** offers optional listening-history submissions and shows the pending queue. Check your account history before retrying any listen marked unconfirmed.
+- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key.
+- In **Settings → Library → Listening history sync**, connect to ListenBrainz or choose one destination per music server for this session. Sharing and Now Playing both start off. [Eligibility, privacy and retry guidance](docs/history-sync.md)
+- In **Discover → Music servers**, choose Original or an optional MP3 bitrate cap for the selected server. Playing shows the requested and reported rates separately.
 
 ## Folder monitoring measurements
 
@@ -96,6 +100,7 @@ FFmpeg generates the integration test music and is optional at runtime. See [con
 | [Artists](docs/stoctave-artists.webp) | [Lyrics](docs/stoctave-lyrics.webp) | [Radio](docs/stoctave-radio.webp) |
 | [Album and queue](docs/stoctave-album-queue.webp) | [Focus](docs/stoctave-focus.webp) | [Light theme](docs/stoctave-light.webp) |
 | [Playlist](docs/stoctave-playlist.webp) | [Equalizer](docs/stoctave-equalizer.webp) | [About](docs/stoctave-about.webp) |
+| [Music servers](docs/stoctave-servers.webp) | [History sync](docs/stoctave-sync.webp) | [Flatpak pilot](docs/flatpak.md) |
 | [Compact](docs/stoctave-compact.webp) | [Portrait](docs/stoctave-portrait.webp) | [Brand assets](docs/brand/README.md) |
 
 Capture these views from Qt with disposable recordings and artwork. The fixtures stay outside the shipping packages.

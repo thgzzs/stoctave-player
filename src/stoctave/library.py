@@ -345,6 +345,10 @@ CREATE TABLE IF NOT EXISTS listenbrainz_pending(
     started_at_ms INTEGER NOT NULL DEFAULT 0,
     delivery_unconfirmed INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS listen_cooldowns(
+    service TEXT NOT NULL, account TEXT NOT NULL, until INTEGER NOT NULL,
+    PRIMARY KEY(service,account)
+);
 CREATE TABLE IF NOT EXISTS external_bookmarks(
     id INTEGER PRIMARY KEY, provider TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE
 );
@@ -407,7 +411,10 @@ class Catalog:
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlist_undo": {"undone": "INTEGER NOT NULL DEFAULT 0"},
-                    "listenbrainz_pending": {"delivery_unconfirmed": "INTEGER NOT NULL DEFAULT 0"},
+                    "listening_events": {"playback_id": "TEXT NOT NULL DEFAULT ''",
+                                         "listen_queued": "INTEGER NOT NULL DEFAULT 0"},
+                    "listenbrainz_pending": {"delivery_unconfirmed": "INTEGER NOT NULL DEFAULT 0",
+                                             "route": "TEXT NOT NULL DEFAULT ''", "claim": "TEXT NOT NULL DEFAULT ''"},
                     "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''"},
                     "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
@@ -997,12 +1004,13 @@ class Catalog:
                        (json.dumps(restored), int(not redo), playlist))
             return True
 
-    def mark_played(self, track_id):
+    def mark_played(self, track_id, playback_id=""):
         now = time.time_ns()
         with closing(self.connect()) as db, db:
             found = db.execute("UPDATE tracks SET plays=plays+1,last_played=? WHERE id=?", (now, track_id))
             if found.rowcount:
-                return db.execute("INSERT INTO listening_events(track,played_at) VALUES(?,?)", (track_id, now)).lastrowid
+                return db.execute("INSERT INTO listening_events(track,played_at,playback_id) VALUES(?,?,?)",
+                                  (track_id, now, playback_id)).lastrowid
         return None
 
     def listening_history(self, offset=0, limit=PAGE):

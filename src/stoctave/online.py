@@ -25,6 +25,14 @@ class LookupError(ValueError):
     pass
 
 
+class Rejected(LookupError):
+    def __init__(self, message, *, status=0, delay=0, unconfirmed=False):
+        super().__init__(message)
+        self.status = status
+        self.delay = delay
+        self.unconfirmed = unconfirmed
+
+
 class ProviderRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if req.data is not None:

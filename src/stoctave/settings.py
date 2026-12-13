@@ -363,7 +363,7 @@ class SettingsPage(QWidget):
         self.row(self.form(content), "Remember unmatched MusicBrainz searches", self.metadata_miss_days)
         self.section(content, "Listening history")
         content.addWidget(button(self.t("Open listening history"), self.open_history, style="flat"))
-        content.addWidget(button(self.t("ListenBrainz…"), lambda: self.host.configure_listenbrainz(self), style="flat"))
+        content.addWidget(button(self.t("Listening history sync…"), lambda: self.host.configure_listenbrainz(self), style="flat"))
 
     def open_history(self):
         self.host.leave_preferences()

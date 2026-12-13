@@ -6,13 +6,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from stoctave.app import Window
-from stoctave.library import Catalog
+from stoctave.library import Catalog, MusicServer
 from stoctave.playback import AudioEngine, Gst
 
 
@@ -29,7 +29,7 @@ def until(test):
 def capture(window, destination):
     QTest.qWait(250)
     frame = window.grab()
-    if window.equalizer_popup and window.equalizer_popup.isVisible():
+    if getattr(window, "equalizer_popup", None) and window.equalizer_popup.isVisible():
         popup = window.equalizer_popup
         painter = QPainter(frame)
         painter.drawPixmap(window.mapFromGlobal(popup.mapToGlobal(QPoint())), popup.grab())
@@ -92,6 +92,19 @@ def main():
         capture(window, destination / "stoctave-explore.webp")
         window.explore_page.switch("Radio")
         capture(window, destination / "stoctave-radio.webp")
+        db.save_music_server(MusicServer("demo", "Studio library", "https://music.example", "listener"))
+        window.explore_page.switch("Music servers")
+        capture(window, destination / "stoctave-servers.webp")
+
+        def history_controls():
+            dialog = app.activeModalWidget()
+            try:
+                capture(dialog, destination / "stoctave-sync.webp")
+            finally:
+                dialog.reject()
+
+        QTimer.singleShot(200, history_controls)
+        window.configure_listenbrainz(window)
         window.preferences()
         window.settings_view.tabs.setCurrentIndex(window.settings_view.about_tab)
         capture(window, destination / "stoctave-about.webp")

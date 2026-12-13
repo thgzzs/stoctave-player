@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFormLayout, QFrame, QLineEdit, QScrollArea, QWidg
 
 from .audius import Audius, PROFILE
 from .lookup import InlineLookup
+from .navidrome import BITRATES, bitrate_for
 from .online import online_client
 from .radio import ask_station, catalog_station, radio_bookmarks, stream_candidates
 from .server_browser import ServerBrowser, server_session, sign_in
@@ -383,11 +384,19 @@ class ServersPage(QWidget):
         self.layout = stack(self, spacing=8)
         self.select = ChoiceBox()
         self.select.setAccessibleName(host.text("Music server"))
-        self.layout.addWidget(self.select)
+        self.quality = ChoiceBox()
+        self.quality.setAccessibleName(host.text("Server streaming quality"))
+        self.quality.setToolTip(host.text("Applies on the next stream. The server may ignore this request."))
+        for kbps in BITRATES:
+            self.quality.addItem(f"MP3 · {kbps} kbps" if kbps else host.text("Original"), kbps)
+        self.quality.activated.connect(self.change_quality)
+        self.select.currentIndexChanged.connect(self.show_quality)
+        self.layout.addWidget(ActionGrid([self.select, self.quality], columns=2))
         self.browse = button(host.text("Browse server"), lambda: self.open_profile(self.select.currentData()), style="primary")
         connect = button(host.text("Connect music server…"), self.connect_server, style="flat")
         self.playlists = button(host.text("Import server playlist…"), self.import_playlist, style="flat")
-        self.layout.addWidget(ActionGrid([self.browse, connect, self.playlists]))
+        sync = button(host.text("Listening history sync…"), lambda: host.configure_listenbrainz(self), style="flat")
+        self.layout.addWidget(ActionGrid([self.browse, connect, self.playlists, sync], columns=4))
         self.body = QWidget()
         self.contents = stack(self.body, spacing=5)
         self.layout.addWidget(self.body, 1)
@@ -406,6 +415,17 @@ class ServersPage(QWidget):
             self.select.setCurrentIndex(max(0, self.select.findData(key)))
         self.browse.setEnabled(self.select.count() > 0)
         self.playlists.setEnabled(self.select.count() > 0)
+        self.show_quality()
+
+    def show_quality(self):
+        key = self.select.currentData()
+        self.quality.setEnabled(bool(key))
+        self.quality.setCurrentIndex(self.quality.findData(bitrate_for(self.host.db, key) if key else 0))
+
+    def change_quality(self):
+        if key := self.select.currentData():
+            self.host.db.configure("stream_kbps:" + key, self.quality.currentData())
+            self.host.notify("Streaming quality saved for the next stream.")
 
     def import_playlist(self):
         from .server_playlist_ui import import_playlist

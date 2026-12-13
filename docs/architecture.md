@@ -10,6 +10,7 @@
 | `settings.py`, `i18n.py` | Integrated settings tabs, palette preview and offline interface translations |
 | `folders.py`, `scan_trace.py` | Qt directory events, retry timers and opt-in scan markers |
 | `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
+| `listenbrainz.py`, `listenbrainz_ui.py`, `navidrome.py` | [Opt-in history](history-sync.md), session routes, one dispatcher, rate limits, provider requests and streaming quality |
 | `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and the transport-independent play queue |
 | `cue.py`, `loudness.py`, `tags.py` | Local CUE parsing, cached ReplayGain measurements and transactional file-tag updates |
 | `windows_media.py`, `packaging/windows-media.cpp` | Optional Windows SDK media session. A background worker publishes state and native messages return commands to Qt. |

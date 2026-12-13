@@ -55,6 +55,8 @@ class AudioEngine:
         self.live = False
         self.radio_http = 0
         self.remote = False
+        self.remote_bitrate = 0
+        self.buffering = False
         self.remote_ready = False
         self.remote_seekable = False
         self.trust_bundle = None
@@ -154,6 +156,8 @@ class AudioEngine:
         self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
+        self.remote_bitrate = 0
+        self.buffering = False
         self.live = self.remote = self.remote_ready = self.remote_seekable = False
         self.radio_http = 0
         while self.bus.pop():
@@ -278,6 +282,8 @@ class AudioEngine:
                     reason = ("The music server track could not play. Retry it or choose Next."
                               if self.remote else error.message)
                     events.append(("output-error" if selected_output_failed else "error", reason))
+            elif kind == Gst.MessageType.BUFFERING:
+                self.buffering = message.parse_buffering() < 100
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
@@ -303,6 +309,17 @@ class AudioEngine:
                 self.pipeline.set_state(self.wanted)
             elif kind == Gst.MessageType.ASYNC_DONE and self.live:
                 events.append(("radio-ready", None))
+            elif self.remote and kind in (Gst.MessageType.DURATION_CHANGED, Gst.MessageType.ASYNC_DONE):
+                if self.remote_ready:
+                    seekable = bool(self.query_remote_seek())
+                    if seekable != self.remote_seekable:
+                        self.remote_seekable = seekable
+                        events.append(("server-seekable", seekable))
+            elif kind == Gst.MessageType.TAG and self.remote:
+                found, rate = message.parse_tag().get_uint(Gst.TAG_BITRATE)
+                if found and rate and rate != self.remote_bitrate:
+                    self.remote_bitrate = rate
+                    events.append(("server-bitrate", rate))
             elif kind == Gst.MessageType.TAG and self.live:
                 tags = message.parse_tag()
                 found_title, title = tags.get_string("title")

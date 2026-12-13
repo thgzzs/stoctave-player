@@ -12,6 +12,7 @@ sys.path.insert(0, "/app/lib")
 from PySide6.QtWidgets import QApplication
 from stoctave.app import Window
 from stoctave.library import Catalog
+from stoctave.listenbrainz_ui import ListenSync
 from stoctave.playback import AudioEngine, Gst
 from stoctave.updates import installed_version
 
@@ -30,6 +31,8 @@ with tempfile.TemporaryDirectory() as directory:
     for plugin in ("wavparse", "flacdec", "vorbisdec", "opusdec", "souphttpsrc", "equalizer-10bands",
                    "avdec_aac", "avdec_ape", "avdec_wmav2"):
         print(plugin, AudioEngine.supports(plugin))
+    sync = ListenSync(window)
+    assert not sync.routes and not sync.timer.isActive()
     fixture = Path(directory, "sample.wav")
     with wave.open(str(fixture), "wb") as audio:
         audio.setparams((1, 2, 44100, 0, "NONE", ""))

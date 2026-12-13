@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import time
 import unittest
@@ -19,7 +20,7 @@ from unittest.mock import Mock, patch
 from stoctave import playback
 from stoctave.library import Catalog, MusicServer, scan
 from stoctave.lyrics import parse_lyrics
-from stoctave.navidrome import SERVER_PAGE, Subsonic, UnsupportedBrowse, server_url
+from stoctave.navidrome import bitrate_for, SERVER_PAGE, Subsonic, UnsupportedBrowse, server_url
 from stoctave.online import LookupError
 from stoctave.playback import AudioEngine, Gst, PlayQueue
 
@@ -164,6 +165,16 @@ class NavidromeTests(unittest.TestCase):
         self.assertNotEqual(one["t"], two["t"])
         self.assertEqual(one["id"], [SONG["id"]])
         self.assertEqual(one["format"], ["raw"])
+        self.assertNotIn("maxBitRate", one)
+        capped = parse_qs(urlsplit(client.stream(SONG["id"], 128)).query)
+        self.assertEqual((capped["format"], capped["maxBitRate"]), (["mp3"], ["128"]))
+        with tempfile.TemporaryDirectory() as root:
+            db = Catalog(root)
+            db.configure("stream_kbps:" + PROFILE.id, 128)
+            self.assertEqual(bitrate_for(Catalog(root), PROFILE.id), 128)
+            self.assertEqual(bitrate_for(db, "other"), 0)
+            db.configure("stream_kbps:" + PROFILE.id, "invalid")
+            self.assertEqual(bitrate_for(db, PROFILE.id), 0)
         self.assertEqual(one["t"], [hashlib.md5((PASSWORD + one["s"][0]).encode()).hexdigest()])
         self.assertNotIn(PASSWORD, first.geturl())
         for invalid in ("file:///tmp/server", "https://u:p@example.invalid", "https://example.invalid/?token=s"):
@@ -275,6 +286,66 @@ class NavidromeTests(unittest.TestCase):
                 window.quit_player()
                 application.processEvents()
 
+    def test_offline_launch_slow_server_and_late_failure_preserve_local_playback(self):
+        from PySide6.QtWidgets import QApplication
+        from stoctave.app import Window
+
+        app = QApplication.instance() or QApplication([])
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            wav_file(sample := Path(directory) / "local.wav")
+            scan(db, [sample], playback, lambda *_: None, lambda: False)
+            local = db.tracks()[0]
+            db.save_music_server(PROFILE)
+            remote, = db.server_tracks(PROFILE, [SONG])
+            order = [remote.id, local.id, remote.id]
+            playlist = db.write("INSERT INTO playlists(name) VALUES('Mixed')")
+            db.playlist_add(playlist, order)
+            queue = PlayQueue()
+            queue.start(order)
+            db.configure("session", queue.dump())
+            db.configure("preferences", {"reduce_motion": True, "waveform": False})
+            started, release, finished = Event(), Event(), Event()
+
+            def slow(*args, **kwargs):
+                started.set()
+                release.wait(4)
+                finished.set()
+                raise TimeoutError("private network detail")
+
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            with patch("socket.create_connection", side_effect=AssertionError("offline")) as network:
+                window = Window(db, AudioEngine(sink))
+                try:
+                    window.show()
+                    window.navigate("Playlist", playlist)
+                    window.enqueue([remote.id])
+                    app.processEvents()
+                    network.assert_not_called()
+                    self.assertFalse(window.is_playing)
+                    window.server_passwords[PROFILE] = PASSWORD
+                    window.server_clients[PROFILE] = Subsonic(PROFILE, PASSWORD, slow)
+                    window.toggle_play()
+                    self.assertTrue(started.wait(2))
+                    window.next()
+                    self.assertEqual(window.current.id, local.id)
+                    release.set()
+                    self.assertTrue(finished.wait(2))
+                    deadline = time.monotonic() + 4
+                    while window.position < 250 and time.monotonic() < deadline:
+                        app.processEvents()
+                        time.sleep(.02)
+                    self.assertGreaterEqual(window.position, 250)
+                    self.assertTrue(window.is_playing)
+                    self.assertNotIn("private", window.notice)
+                    self.assertEqual(db.tracks(playlist=playlist, ids=True), order)
+                finally:
+                    release.set()
+                    window.quit_player()
+                    app.processEvents()
+
     def test_browser_can_browse_and_queue_a_server_track(self):
         from PySide6.QtWidgets import QApplication, QListWidget, QPushButton
         from stoctave.app import Window
@@ -322,7 +393,11 @@ class NavidromeTests(unittest.TestCase):
         self.assertTrue(AudioEngine.supports("souphttpsrc"))
         with tempfile.TemporaryDirectory() as directory:
             wav_file(sample := Path(directory) / "sample.wav")
-            pcm = sample.read_bytes()
+            original = sample.read_bytes()
+            mp3 = sample.with_suffix(".mp3")
+            subprocess.run([os.environ.get("STOCTAVE_TEST_FFMPEG", "ffmpeg"), "-v", "error", "-i", str(sample),
+                            "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", str(mp3)], check=True)
+            transcoded = mp3.read_bytes()
             requests = []
 
             class Fixture(BaseHTTPRequestHandler):
@@ -335,11 +410,13 @@ class NavidromeTests(unittest.TestCase):
                     if args.get("id") != [SONG["id"]] or args.get("t") != [expected]:
                         self.send_error(403)
                         return
+                    capped = args.get("maxBitRate") == ["128"] and args.get("format") == ["mp3"]
+                    pcm = transcoded if capped else original
                     match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
                     start, end = (int(match[1]), int(match[2] or len(pcm) - 1)) if match else (0, len(pcm) - 1)
                     requests.append((start, args["s"][0]))
                     self.send_response(206 if match else 200)
-                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Content-Type", "audio/mpeg" if capped else "audio/wav")
                     self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Length", str(end - start + 1))
                     if match:
@@ -365,6 +442,12 @@ class NavidromeTests(unittest.TestCase):
                     self.assertTrue(engine.seek(4400))
                     self.wait_audio(engine, lambda: engine.position() >= 4400)
                     self.assertTrue(any(start > 0 for start, _salt in requests), requests)
+                    self.assertTrue(engine.load_network(client.stream(SONG["id"], 128)))
+                    self.assertFalse(engine.remote_seekable)
+                    self.wait_audio(engine, lambda: engine.remote_ready and engine.position() > 150)
+                    self.assertTrue(engine.remote_seekable)
+                    self.assertTrue(engine.seek(2000))
+                    self.wait_audio(engine, lambda: engine.position() >= 2000)
                     self.assertTrue(engine.load_network(client.stream("unavailable")))
                     error = self.wait_audio(engine, lambda: False, expect_error=True)
                     self.assertIn("Retry", error)
@@ -374,6 +457,9 @@ class NavidromeTests(unittest.TestCase):
                     self.assertTrue(engine.load_network(client.stream(SONG["id"])))
                     self.wait_audio(engine, lambda: engine.remote_ready)
                     self.assertNotEqual(requests[-1][1], salt)
+                    self.assertTrue(engine.load(sample))
+                    self.assertFalse(engine.remote or engine.remote_seekable or engine.remote_bitrate)
+                    self.wait_audio(engine, lambda: engine.position() > 200)
                 finally:
                     engine.close()
                     server.shutdown()
