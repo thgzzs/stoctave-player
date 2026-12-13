@@ -1,0 +1,62 @@
+id: io.github.thgzzs.Stoctave
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+base: io.qt.PySide.BaseApp
+base-version: '6.11'
+command: stoctave
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=xdg-music:ro
+  - --own-name=org.mpris.MediaPlayer2.stoctave.*
+build-options:
+  env:
+    BASEAPP_REMOVE_WEBENGINE: '1'
+    BASEAPP_DISABLE_NUMPY: '1'
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+modules:
+  - name: pygobject
+    buildsystem: meson
+    config-opts:
+      - -Dtests=false
+      - -Dpycairo=disabled
+    sources:
+      - type: archive
+        url: https://files.pythonhosted.org/packages/65/1e/d590f82e14db75945b03f6b63e0f19662e0340babd8f574fdb1bb5a015e2/pygobject-3.58.1.tar.gz
+        sha256: 4c80598ade17fbaa7798e01a25d0bf29ce109740786026a074c5c62bb3e79d23
+  - name: mutagen
+    buildsystem: simple
+    build-commands:
+      - pip3 install --no-index --no-deps --prefix=/app *.whl
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/47/d8/a29e4e3991765e7ce4ed1f7e4074fe1ba9da03e0048639734de60f9cadb9/mutagen-1.48.1-py3-none-any.whl
+        sha256: 4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7
+  - name: stoctave
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 launcher /app/bin/stoctave
+      - install -Dm644 stoctave/*.py stoctave/stoctave.png -t /app/lib/stoctave/
+      - install -Dm644 stoctave/fonts/* -t /app/lib/stoctave/fonts/
+      - sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml > /app/lib/stoctave/version.txt
+      - install -Dm644 LICENSE /app/share/licenses/stoctave/LICENSE
+      - install -Dm644 stoctave/stoctave.png /app/share/icons/hicolor/256x256/apps/io.github.thgzzs.Stoctave.png
+      - install -Dm644 stoctave.desktop /app/share/applications/io.github.thgzzs.Stoctave.desktop
+      - sed -i 's/^Icon=.*/Icon=io.github.thgzzs.Stoctave/' /app/share/applications/io.github.thgzzs.Stoctave.desktop
+    sources:
+      - type: dir
+        path: ../../src/stoctave
+        dest: stoctave
+      - type: file
+        path: ../../pyproject.toml
+      - type: file
+        path: ../../LICENSE
+      - type: file
+        path: ../stoctave.desktop
+      - type: file
+        path: launcher
