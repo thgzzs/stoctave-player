@@ -1,0 +1,79 @@
+name: Published Windows upgrade
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Publish packages]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download the public ZIPs and check their hashes
+        shell: python
+        run: |
+          import hashlib, json, os, shutil, tomllib, wave
+          from pathlib import Path
+          from urllib.request import urlopen
+          from zipfile import ZipFile
+
+          version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+          root = Path(os.environ['RUNNER_TEMP']) / 'published'
+          root.mkdir()
+          repository = 'thgzzs/stoctave-player'
+          with urlopen(f'https://api.github.com/repos/{repository}/releases/tags/v{version}', timeout=30) as response:
+              release = json.load(response)
+          assert not release['draft'] and not release['prerelease'] and release['tag_name'] == f'v{version}'
+          (root / 'index.json').write_text(json.dumps([release]))
+          name = f'Stoctave-{version}-Windows-x64-portable.zip'
+          asset, = [row for row in release['assets'] if row['name'] == name]
+          legacy = 'Stoctave-0.7.0-Windows-x64.zip'
+          for tag, filename, expected in [
+              ('0.7.0', legacy, 'sha256:c2422ca4a688933cd7a399c8d43721c2ed2d2b25a8912c2553939e9e122847fb'),
+              (version, name, asset['digest']),
+          ]:
+              url = f'https://github.com/{repository}/releases/download/v{tag}/{filename}'
+              with urlopen(url, timeout=60) as response, (root / filename).open('wb') as output:
+                  shutil.copyfileobj(response, output)
+              with (root / filename).open('rb') as data:
+                  digest = hashlib.file_digest(data, 'sha256').hexdigest()
+              assert 'sha256:' + digest == expected
+              with ZipFile(root / filename) as archive:
+                  archive.extractall(root)
+              print(filename, digest)
+          (root / 'index.sha256').write_text(digest)
+          with wave.open(str(root / 'fixture.wav'), 'wb') as audio:
+              audio.setparams((1, 2, 48000, 0, 'NONE', ''))
+              audio.writeframes(bytes(192000))
+      - name: Reopen the original profile and Windows credential in the published runtime
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'published'
+          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+          function Invoke-PublishedCheck($Folder, $Action) {
+            $runtime = Join-Path $root "$Folder\runtime"
+            $env:PATH = "$runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
+            $env:PYTHONHOME = $runtime
+            $env:QT_PLUGIN_PATH = "$runtime\share\qt6\plugins"
+            $env:GI_TYPELIB_PATH = "$runtime\lib\girepository-1.0"
+            $env:GIO_EXTRA_MODULES = "$runtime\lib\gio\modules"
+            $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$runtime\lib\gstreamer-1.0"
+            $env:GST_PLUGIN_SCANNER_1_0 = "$runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+            $env:GST_REGISTRY_1_0 = "$root\$Action.bin"
+            & "$runtime\bin\python.exe" packaging/verify_profile_upgrade.py $Action "$root\profile" "$root\fixture.wav" --published "$root\index.json"
+            if ($LASTEXITCODE -ne 0) { throw "Published upgrade failed during $Action" }
+          }
+          Invoke-PublishedCheck 'Sonora' 'seed'
+          Invoke-PublishedCheck 'Stoctave' 'verify'

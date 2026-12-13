@@ -13,4 +13,4 @@ Choose how your music server handles playback history and streaming quality. Sha
 
 - **Windows x64** — From Stoctave 0.7.1 or later use **Settings → About**. For a fresh installation extract the ZIP or 7z and open `Stoctave/Stoctave.exe`. Older versions need the [manual upgrade](https://github.com/thgzzs/stoctave-player/blob/v0.10.0/docs/windows.md#upgrade-from-the-old-archive-layout).
 - **Debian 13** — Run `sudo apt install ./stoctave_0.10.0_all.deb`. The wheel and source distribution require system GStreamer and PyGObject.
-- Verify downloads against `SHA256SUMS`. Back up the library before upgrading. Existing catalog and profile paths are unchanged.
+- Verify downloads against `SHA256SUMS`. Back up the library before upgrading. Existing catalog and profile paths are unchanged. The Windows upgrade check now covers a disposable Credential Manager entry on a hosted runner.

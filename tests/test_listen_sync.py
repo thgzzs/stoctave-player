@@ -2,7 +2,6 @@
 from dataclasses import replace
 from io import BytesIO
 import json
-import os
 from ssl import SSLCertVerificationError
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -12,7 +11,6 @@ from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 

@@ -1,9 +1,17 @@
 """Open a profile from the published Windows runtime in the renamed package."""
 import argparse
+import hashlib
+import io
+import json
+import os
+import secrets
+import sys
 import tomllib
 from importlib import import_module
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
+
 
 def credential_identity(credentials, profile):
     with (patch.object(credentials.sys, "platform", "win32"),
@@ -16,7 +24,10 @@ def main():
     cli.add_argument("action", choices=("seed", "verify"))
     cli.add_argument("profile", type=Path)
     cli.add_argument("fixture", type=Path)
+    cli.add_argument("--published", type=Path, help="Release metadata for the disposable Windows runner")
     args = cli.parse_args()
+    if args.published and (sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
+        cli.error("Published credential checks require a disposable hosted Windows runner.")
     with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as project:
         version = tomllib.load(project)["project"]["version"]
     module = "sonora" if args.action == "seed" else "stoctave"
@@ -33,16 +44,24 @@ def main():
     app.setOrganizationName(identity.PROFILE_ID)
     default_path = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
     location = args.profile / "profile-location.txt"
+    if args.published:
+        # Use the same public release response for both installed updaters.
+        # Exercise discovery before opening a catalog or restoring a session.
+        index = args.published.read_bytes()
+        candidate, = updates.published_releases(Event(), lambda *_a, **_kw: io.BytesIO(index))
+        assert candidate.version == version and candidate.url.endswith(f"/tag/v{version}")
+        if args.action == "seed":
+            assert not candidate.asset
+        else:
+            assert candidate.asset.endswith(f"/Stoctave-{version}-Windows-x64-portable.zip")
+            assert candidate.digest == args.published.with_suffix(".sha256").read_text().strip()
+        print("Published update recognized by", updates.installed_version())
     db = library.Catalog(args.profile)
     expected = args.profile / "credential-id.txt"
     if args.action == "seed":
         assert updates.installed_version() == "0.7.0"
         location.write_text(default_path, encoding="utf-8")
         # The shipped updater must offer the release page instead of attempting the new ZIP format.
-        import io
-        import json
-        from threading import Event
-
         asset = f"Stoctave-{version}-Windows-x64-portable.zip"
         release = {"tag_name": f"v{version}", "assets": [{"name": asset, "digest": "sha256:" + "a" * 64,
                    "browser_download_url": f"{updates.RELEASES}/download/v{version}/{asset}"}]}
@@ -54,7 +73,12 @@ def main():
         local, = db.file_track_ids(str(fixture))
         db.rate(local, 5)
         db.mark_played(local)
-        server = db.save_music_server(library.MusicServer("upgrade-fixture", "Music server", "https://example.invalid", "fixture"))
+        key = "upgrade-fixture-" + secrets.token_hex(16)
+        server = db.save_music_server(library.MusicServer(key, "Music server", "https://example.invalid", "fixture"))
+        if args.published:
+            value = secrets.token_urlsafe(32)
+            assert credentials.password_for(server, value) is True
+            (args.profile / "fixture.sha256").write_text(hashlib.sha256(value.encode()).hexdigest())
         remote, = db.server_tracks(server, [{"id": "fixture", "title": "Remote fixture", "artist": "Fixture Artist", "duration": 45}])
         playlist = db.write("INSERT INTO playlists(name) VALUES ('Upgrade fixture')")
         db.playlist_add(playlist, [local, remote.id, local])
@@ -75,7 +99,13 @@ def main():
         assert db.query("SELECT started_at_ms FROM listenbrainz_pending") == [(1_700_000_001_000,)]
     assert db.setting("session")["upcoming"] == [remote.id, first.id]
     assert db.setting("preferences")["volume"] == 33
-    assert credential_identity(credentials, db.music_servers()[0]) == expected.read_text(encoding="utf-8")
+    server, = db.music_servers()
+    assert credential_identity(credentials, server) == expected.read_text(encoding="utf-8")
+    if args.published:
+        assert server.id.startswith("upgrade-fixture-") and server.url == "https://example.invalid"
+        value = credentials.password_for(server)
+        assert value and hashlib.sha256(value.encode()).hexdigest() == (args.profile / "fixture.sha256").read_text()
+        print("Reopened the disposable 0.7.0 credential in Windows Credential Manager.")
     print("Preserved the legacy library, queue, playlist order, settings, history, pending listen timestamp, and credential lookup identity.")
 
 

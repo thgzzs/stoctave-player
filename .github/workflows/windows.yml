@@ -159,6 +159,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not extract the performance baseline" }
           Expand-Archive -Path dist/online-baseline.zip -DestinationPath dist/online-baseline
       - name: Run packaged Windows desktop and codec smoke tests
+        env:
+          QT_QPA_PLATFORM: windows
         timeout-minutes: 4
         shell: pwsh
         run: |

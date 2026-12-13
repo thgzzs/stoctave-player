@@ -10,6 +10,10 @@ The Windows package is unsigned. It bundles the runtime and loads it from the di
 
 For the first release containing `Stoctave.exe`, choose the new portable ZIP or 7z from the Releases page. Quit the old player, including any copy in the tray, extract the new archive to its own folder, and open `Stoctave/Stoctave.exe`. If you use `--data-dir`, pass the same path on first launch. The default profile, catalog identifiers and system credential entries stay in place. Refresh pinned shortcuts that point to the previous executable.
 
+The [published upgrade check](https://github.com/thgzzs/stoctave-player/actions/workflows/published-upgrade.yml) downloads both official ZIPs on a fresh hosted Windows runner, checks their digests and uses their own runtimes. The 0.7.0 runtime creates a disposable profile, playlist with a repeated local recording and a remote entry, rating, queue, settings, history, pending listen and a randomly named Windows Credential Manager entry. The current runtime reopens that profile and verifies the fixture credential. Both updaters receive the published GitHub metadata. This checks local credential persistence without contacting a personal server or sending listening data.
+
+The display name is Stoctave. The current Windows launcher is `Stoctave.exe`. The Python package, desktop entry and Linux executable use `stoctave`. Linux media sessions register `org.mpris.MediaPlayer2.stoctave.instance<PID>`. The Qt profile ID remains `Sonora` and credential keys retain the `Sonora/MusicServer/` namespace to preserve existing profiles.
+
 The 0.7.0 updater only understands the old archive layout. The renamed ZIP ends in `-Windows-x64-portable.zip` so the old updater can show the release page without trying to install it. New builds use that ZIP for SHA-256-verified in-app updates. The 0.6.1 updater also requires the original repository URL, so download the archive directly if you are on that release.
 
 ## Desktop integration
