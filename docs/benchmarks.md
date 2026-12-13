@@ -32,7 +32,23 @@ The busiest one-second polling scan windows reached 5% of one core idle and 9% d
 
 The host ran Debian 13 x86-64 on an AMD EPYC 9V74 with virtual ext4 storage, Python 3.13.5, PySide6 6.12.1 and GStreamer 1.26.2. Qt used a 1440 × 900 offscreen window. Each isolated profile indexed the same 15 generated FLACs, five covers and five lyric files across six directories. Playback repeated a 13-second stereo 96 kHz, 24-bit FLAC through a clocked software sink with default settings. A separate psutil process sampled each player after initial import. The runs overlapped on a shared host. The baseline used `d47f09f`. The event capture used a working tree based on it, before the final unavailable-root retry and catalog range refinements in `d2607bd`. No real-library or hardware comparison is implied.
 
-Two seven-insertion runs with the refined scanner measured 398 ms (396–432) and 399 ms (382–443) from copy completion to a refreshed Songs table and viewport capture. Each insertion copied the three-track After the Rain fixture into a fresh directory. Run `QT_QPA_PLATFORM=offscreen .venv/bin/python tools/album_latency.py /path/to/fixtures` after generating the fixtures. This repeatable burst test does not randomize insertions against the old polling timer. A separate randomized polling comparison remains open.
+Two seven-insertion runs with the refined scanner measured 398 ms (396–432) and 399 ms (382–443) from copy completion to a refreshed Songs table and viewport capture. Each insertion copied the three-track After the Rain fixture into a fresh directory. Run `QT_QPA_PLATFORM=offscreen .venv/bin/python tools/album_latency.py /path/to/fixtures` after generating the fixtures. This repeatable burst test does not randomize insertions against the old polling timer.
+
+### Release follow-up
+
+For each build, seven independent profiles received the same three-track folder at matching randomized offsets of 45, 75, 78, 94, 107, 134 and 139 seconds after launch. The interval from copy completion to a captured Songs viewport containing all 18 tracks was 85.94 s median (40.96–134.94 s) for `d47f09f` and 411 ms (380–425 ms) for `b2d1ba3`. The [ten-minute comparison in issue 17](https://github.com/thgzzs/stoctave-player/issues/17) uses this release build for the event columns.
+
+A [separate 210-second metadata trace](https://github.com/thgzzs/stoctave-player/actions/runs/49122546942) compared `d47f09f` with `1623102` on Ubuntu 24.04 CI. Each of the four simultaneous processes used its own profile and the same 15 generated tracks. Playback repeated a FLAC with a clocked software sink. Counts include opens during playback.
+
+| Traced calls | Polling idle | Polling playing | Events idle | Events playing |
+| --- | ---: | ---: | ---: | ---: |
+| Timer scans | 1 | 1 | 0 | 0 |
+| Music directory reads (`getdents64`) | 12 | 12 | 0 | 0 |
+| Music metadata (`newfstatat`) | 23 | 39 | 0 | 16 |
+| Music opens (`openat`) | 6 | 70 | 0 | 64 |
+| Catalog and sidecar opens and metadata | 120 | 1,490 | 10 | 1,380 |
+
+The workflow runs [the same trace harness](../tools/scan_metadata.py) on both builds after initial import. Average process reads from storage were zero in every condition. Average storage writes in table order were 1.97, 32.06, 0.27 and 30.51 KiB/s according to pidstat. These short windows exclude the 30-minute reconciliation pass. Windows metadata, physical disks and network shares need their own measurements.
 
 ## Folder scan protocol
 

@@ -36,3 +36,9 @@ An isolated Navidrome 0.65.0 instance on loopback indexed a generated 34-second 
 The [dispatcher tests](../tests/test_listen_sync.py) use isolated catalogs and controlled responses. The [server tests](../tests/test_navidrome.py) exercise HTTP range playback, transcoding fixtures, reconnect, offline playlists and a delayed failure after switching back to a local track. Live third-party forwarding, a consenting ListenBrainz account and physical output still require separate checks.
 
 [ListenBrainz JSON](https://listenbrainz.readthedocs.io/en/latest/users/json.html) · [OpenSubsonic scrobble](https://opensubsonic.github.io/docs/endpoints/scrobble/) · [Stream parameters](https://opensubsonic.github.io/docs/endpoints/stream/)
+
+## Server checks for 0.10.0
+
+On an isolated Navidrome 0.65.0 server, a Now Playing notification left the play count unchanged. A completed submission advanced it once and preserved the original millisecond timestamp. A separate timed player run with a pause confirmed automatic submission during playback. A raw FLAC and a 128 kbps MP3 request produced distinct streams. No external forwarding or personal listening account was used.
+
+On a disposable Koel 10.0.0 instance with 15 generated tracks, sign-in with the generated Subsonic key negotiated 1.16.1. Recently Added returned five albums. Most Played and Favorites went from empty to one album each after seeding the fixture. Genres returned four entries and one genre opened two albums. Offset pagination, artwork, an HTTP 206 range response, and reconnection after stopping and restarting the server passed. The app still treats server browsing as read-only. Ratings and favorites remain local.

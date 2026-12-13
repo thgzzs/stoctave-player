@@ -2,7 +2,7 @@
 
 Choose how your music server handles playback history and streaming quality. Sharing starts off. Local playback still works offline.
 
-- **Listening history sync** is available in **Settings → Library** and **Discover → Music servers**. For each server, choose **Off**, **Send to server**, or **Send directly to ListenBrainz**. Now Playing notifications are a separate option.
+- **Listening history sync** is available in **Settings → Library** and **Discover → Music servers**. For each server, choose **Off**, **Send to server**, or **Send directly to ListenBrainz**. Now Playing notifications are optional and expire in memory. The dispatcher stops polling when the queue is idle.
 - **Offline listens** keep their original account, route and timestamp. The player counts advancing playback and excludes pauses, buffering and seek jumps. Check your provider's history before retrying an unconfirmed delivery.
 - **Streaming quality** defaults to Original. Select an optional MP3 cap per server. Playing shows what was requested and whether a bitrate was reported. The player rechecks seeking when a stream changes.
 - **Flatpak** is a separate experimental build. Debian remains the supported Linux release package.

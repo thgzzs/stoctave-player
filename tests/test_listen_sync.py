@@ -163,6 +163,10 @@ class SyncTests(unittest.TestCase):
         host = QObject()
         host.db, host.notify = self.db, Mock()
         sync = ListenSync(host)
+        # Canceling a lookup drops its callback immediately. A worker that
+        # already opened SQLite must also release the file before Windows
+        # can delete the temporary profile. Cleanups run in reverse order.
+        self.addCleanup(self.wait, lambda: not sync.dispatch_lock.locked())
         self.addCleanup(sync.stop)
         return sync
 
@@ -191,8 +195,10 @@ class SyncTests(unittest.TestCase):
         sync.set_server(PROFILE, "off")
         sync.client = Mock()
         sync.start("listener", "token")
+        self.wait(lambda: not sync.upload.pending)
         sync.set_server(PROFILE, "direct")
         self.wait(lambda: not sync.upload.pending)
+        self.assertFalse(sync.timer.isActive())
         sync.client.submit.assert_not_called()
         route, payload = self.db.query("SELECT route,payload FROM listenbrainz_pending")[0]
         self.assertEqual((route, json.loads(payload)["id"]), (ROUTE, self.track.remote_id))
