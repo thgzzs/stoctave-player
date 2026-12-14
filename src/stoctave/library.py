@@ -774,7 +774,10 @@ class Catalog:
             field, value = group
             if field == "album":
                 tests.append("t.album=? AND COALESCE(NULLIF(t.album_artist,''),t.artist)=?")
-                params.extend(value)
+                params.extend(value[:2])
+                if len(value) == 3:  # Older saved album links intentionally span all editions.
+                    tests.append("coalesce((SELECT release_id FROM online_details WHERE track=t.id),'')=?")
+                    params.append(value[2])
             elif field == "folder":
                 tests.append("substr(t.path,1,length(?))=? AND instr(substr(t.path,length(?)+1),?)=0")
                 folder = value.rstrip(os.sep) + os.sep
@@ -891,7 +894,13 @@ class Catalog:
                 ranked.append((-sum(scores), title.casefold(), key))
         return [key for _, _, key in sorted(ranked)[:45]]
 
-    def albums(self, limit=8, offset=0, search="", sort="added", artist=None):
+    def edition_key(self, key):
+        """Discs share an edition. Unconfirmed tracks never inherit a confirmed match."""
+        rows = self.query("""SELECT album, coalesce(nullif(album_artist,''),artist),coalesce(d.release_id,'')
+            FROM tracks t LEFT JOIN online_details d ON d.track=t.id WHERE t.id=?""", (key,))
+        return rows[0] if rows else None
+
+    def albums(self, limit=8, offset=0, search="", sort="added", artist=None, *, editions=False):
         order = {
             "added": "max(added) DESC, max(id) DESC",
             "title": "album COLLATE NOCASE, credit COLLATE NOCASE",
@@ -900,11 +909,14 @@ class Catalog:
         # Avoid lowercasing and concatenating every row when simply browsing.
         match = " AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0" if search else ""
         params = (search,) if search else ()
+        release = ", coalesce(d.release_id,'') AS edition" if editions else ""
+        join = "LEFT JOIN online_details d ON d.track=tracks.id" if editions else ""
+        group = ",edition" if editions else ""
         return self.query(f"""
-            SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(COALESCE(NULLIF(custom_artwork,''),artwork)), count(*)
-            FROM tracks WHERE missing=0 AND server_id='' AND album<>''{match}
+            SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(COALESCE(NULLIF(custom_artwork,''),artwork)), count(*){release}
+            FROM tracks {join} WHERE missing=0 AND server_id='' AND album<>''{match}
               AND (? IS NULL OR instr(' · '||artist||' · ', ' · '||?||' · ')>0 OR album_artist=?)
-            GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
+            GROUP BY album,credit{group} ORDER BY {order}{group} LIMIT ? OFFSET ?
         """, (*params, artist, artist, artist, limit, offset))
 
     def groups(self, field, limit=PAGE, offset=0, *, with_art=False):
@@ -1086,6 +1098,23 @@ class Catalog:
         if not target.exists():
             target.write_bytes(data)
         return key
+
+    def library_health(self, stopped):
+        """Read the index only. Never probe mounted storage or hash files here."""
+        with closing(self.connect()) as db:
+            db.set_progress_handler(lambda: int(stopped()), 2000)
+            try:
+                return db.execute("""SELECT count(*),count(*) FILTER (WHERE missing),
+                    count(*) FILTER (WHERE NOT missing AND artwork='' AND custom_artwork=''),
+                    count(*) FILTER (WHERE NOT missing AND (artist='' OR album='')),
+                    count(*) FILTER (WHERE NOT missing AND content_hash IN (
+                        SELECT content_hash FROM tracks WHERE content_hash<>'' AND missing=0
+                        AND server_id='' AND cue_path='' GROUP BY content_hash HAVING count(*)>1))
+                    FROM tracks WHERE server_id=''""").fetchone()
+            except sqlite3.OperationalError:
+                if not stopped():
+                    raise
+                return None
 
     def find_duplicates(self, stopped):
         # Only read files whose lengths match another indexed track.

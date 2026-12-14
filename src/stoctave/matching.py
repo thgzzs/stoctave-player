@@ -24,12 +24,22 @@ def local_picks(db, limit=8):
     songs = "SELECT id,title,artist FROM tracks WHERE missing=0 AND server_id=''"
     favorites = db.query(songs + """ AND favorite=1 AND last_played<? ORDER BY last_played,id LIMIT ?""",
                          (int(time()) - 30*86400, limit))
-    albums = db.query("""SELECT min(t.id), t.album, coalesce(nullif(t.album_artist,''),t.artist)
-        FROM tracks t WHERE missing=0 AND server_id='' AND album<>''
-        GROUP BY t.album, coalesce(nullif(t.album_artist,''),t.artist)
-        HAVING max(t.plays)=0 ORDER BY max(t.added) DESC, min(t.id) LIMIT ?""", (limit,))
+    grouped = db.query("""WITH editions AS (
+        SELECT min(t.id) AS first_id, t.album AS name, coalesce(nullif(t.album_artist,''),t.artist) AS credit,
+            max(t.plays)>0 AS started, max(t.added) AS newest
+        FROM tracks t LEFT JOIN online_details d ON d.track=t.id
+        WHERE missing=0 AND server_id='' AND album<>''
+        GROUP BY t.album, coalesce(nullif(t.album_artist,''),t.artist),coalesce(d.release_id,'')
+        HAVING min(t.plays)=0)
+        SELECT first_id,name,credit,started FROM (
+            SELECT *, row_number() OVER (PARTITION BY started ORDER BY newest DESC,first_id) AS position
+            FROM editions
+        ) WHERE position<=? ORDER BY started,position""", (limit,))
+    albums = [row[:3] for row in grouped if not row[3]][:limit]
+    unfinished = [row[:3] for row in grouped if row[3]][:limit]
     newest = db.query(songs + " ORDER BY added DESC,id DESC LIMIT ?", (limit,))
-    return [("Forgotten favorites", favorites), ("Unplayed albums", albums), ("Recently added", newest)]
+    return [("Forgotten favorites", favorites), ("Unplayed albums", albums), ("Recently added", newest),
+            ("Unfinished albums", unfinished)]
 
 
 def evidence(track, proposed):

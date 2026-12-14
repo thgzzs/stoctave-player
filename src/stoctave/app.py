@@ -32,6 +32,7 @@ from .loudness import analyze, fallback_gain
 from .lyrics import selected_lyrics, read_lyrics_file
 from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
+from .queue_model import QueueEdit
 from .responsive import AdaptiveRow, FocusStage, LibraryHeader, PageBody
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
@@ -666,7 +667,7 @@ class Window(QMainWindow):
             return
         played = self.db.tracks(view="Recently played", sort="played", limit=1)
         track = (played or newest)[0]
-        covers = self.db.albums(limit=6)
+        covers = self.db.albums(limit=6, editions=True)
         if covers:
             self.heading(layout, "Recently added albums")
             self.album_cards(layout, covers)
@@ -822,13 +823,13 @@ class Window(QMainWindow):
 
     def album_cards(self, layout, albums):
         tiles = []
-        for name, artist, artwork, count in albums:
+        for name, artist, artwork, count, release in albums:
             credit = artist or self.text("Unknown artist")
             tile = AlbumCard(self.colors())
             tile.setAccessibleName(f"{name} · {credit} · {count}")
             tile.setToolTip(f"{name} · {credit}")
             tile.setCursor(Qt.CursorShape.PointingHandCursor)
-            tile.clicked.connect(lambda _checked=False, key=(name, artist): self.navigate("Album", key))
+            tile.clicked.connect(lambda _checked=False, key=(name, artist, release): self.navigate("Album", key))
             tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             inside = stack(tile, margins=(7, 7, 7, 6), spacing=5)
             art = self.art.widget(artwork, name, 64)
@@ -847,7 +848,7 @@ class Window(QMainWindow):
         layout = self.scroll_body()
         self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         count = 24
-        results = self.db.albums(count + 1, self.group_page * count, sort="title")
+        results = self.db.albums(count + 1, self.group_page * count, sort="title", editions=True)
         if results:
             if self.album_grid:
                 self.album_cards(layout, results[:count])
@@ -858,11 +859,11 @@ class Window(QMainWindow):
                 listing.setIconSize(QSize(34, 34))
                 listing.setMinimumHeight(min(8, len(results)) * max(47, self.ui_size(38)) + 2)
                 WheelScroll(listing, self.motion_enabled)
-                for name, artist, artwork, _ in results[:count]:
+                for name, artist, artwork, _, release in results[:count]:
                     title = f"{name} · {artist or self.text('Unknown artist')}"
                     item = QListWidgetItem(self.art.get(artwork, name, 34), title)
                     item.setToolTip(title)
-                    item.setData(Qt.ItemDataRole.UserRole, (name, artist))
+                    item.setData(Qt.ItemDataRole.UserRole, (name, artist, release))
                     listing.addItem(item)
                 listing.itemActivated.connect(lambda item: self.navigate("Album", item.data(Qt.ItemDataRole.UserRole)))
                 layout.addWidget(listing)
@@ -1014,7 +1015,7 @@ class Window(QMainWindow):
             title, subtitle = "Search results", self.text("Results for “{query}”").format(query=detail)
             filters["search"] = detail
             if not parse_search(detail)[1]:
-                albums = self.db.albums(limit=4, search=detail, sort="title")
+                albums = self.db.albums(limit=4, search=detail, sort="title", editions=True)
         elif view == "Album":
             title, subtitle = detail[0] or "Unknown album", detail[1] or "Unknown artist"
             filters["group"] = ("album", detail)
@@ -1024,7 +1025,7 @@ class Window(QMainWindow):
             if detail == ("artist", ""):
                 title = self.text("Unknown artist")
             if detail[0] == "artist" and detail[1]:
-                albums = self.db.albums(limit=6, sort="title", artist=detail[1])
+                albums = self.db.albums(limit=6, sort="title", artist=detail[1], editions=True)
         elif view == "Playlist":
             found = self.db.query("SELECT name,rules,cover,folder FROM playlists WHERE id=?", (detail,))
             title = found[0][0] if found else "Playlist"
@@ -1092,7 +1093,7 @@ class Window(QMainWindow):
             self.artist_detail_header(layout, title, samples, albums, play, order)
             if albums:
                 self.heading(layout, "Albums")
-                releases = [((name, artist), name, artwork, count) for name, artist, artwork, count in albums]
+                releases = [((name, artist, release), name, artwork, count) for name, artist, artwork, count, release in albums]
                 visible = 2 if self.settings.get("scale", 100) >= 130 else 3
                 layout.addWidget(self.collection_list("Albums", releases, visible,
                                                       lambda key: self.navigate("Album", key), covers=True))
@@ -1144,7 +1145,7 @@ class Window(QMainWindow):
         contents = stack(panel, margins=10, spacing=7)
         identity = QWidget()
         row = stack(identity, horizontal=True, spacing=10)
-        artwork = next((key for _, _, key, _ in albums if key), samples[0].artwork if samples else "")
+        artwork = next((key for _, _, key, _, _ in albums if key), samples[0].artwork if samples else "")
         row.addWidget(self.art.widget(artwork, size=min(90, self.ui_size(68)), circle=True))
         row.addWidget(self.detail_identity(title, self.text("Artist")), 1)
         contents.addWidget(identity)
@@ -2096,7 +2097,7 @@ class Window(QMainWindow):
 
     def queue_actions(self, anchor):
         menu = PlayerMenu(self)
-        menu.addAction(self.text("Undo queue removal"), self.undo_queue).setEnabled(self.can_undo_queue())
+        menu.addAction(self.text("Undo queue edit"), self.undo_queue).setEnabled(self.can_undo_queue())
         menu.addAction(self.text("Clear queue"), self.clear_queue).setEnabled(bool(self.queue.upcoming))
         menu.addAction(self.text("Save queue as playlist…"), self.save_queue_as_playlist).setEnabled(
             bool(self.current or self.queue.upcoming))
@@ -2684,12 +2685,17 @@ class Window(QMainWindow):
         self.save_state()
 
     def move_queue(self, rows, delta):
-        if selection := self.queue.move(rows, delta):
-            self.queue_edited(selection, focus=True)
+        self.edit_queue_order(rows, self.queue.move, delta)
 
     def reorder_queue(self, rows, before):
-        if selection := self.queue.reorder(rows, before):
-            self.queue_edited(selection, focus=True)
+        self.edit_queue_order(rows, self.queue.reorder, before)
+
+    def edit_queue_order(self, rows, operation, target):
+        edit = QueueEdit(self.queue, rows)
+        if selection := operation(edit.selection, target):
+            if undo := edit.finish(self.queue):
+                self.queue_undo = undo
+                self.queue_edited(selection, focus=True, can_undo=True)
 
     def insert_in_queue(self, ids, before):
         ids = [key for key in ids if key > 0]
@@ -2701,25 +2707,23 @@ class Window(QMainWindow):
         upcoming = self.queue.upcoming
         removed = {row for row in rows if 0 <= row < len(upcoming)}
         if removed:
-            snapshot = self.queue.snapshot()
+            edit = QueueEdit(self.queue, removed)
             self.queue.remove(removed)
             remaining = self.queue.upcoming
-            self.queue_undo = (snapshot, tuple(remaining), self.queue.current, sorted(removed))
+            self.queue_undo = edit.finish(self.queue)
             self.queue_edited([min(min(removed), len(remaining) - 1)] if remaining else [], focus=True, can_undo=True)
 
     def clear_queue(self):
         self.remove_queue(range(len(self.queue.upcoming)))
 
     def can_undo_queue(self):
-        return bool(self.queue_undo and self.queue.current == self.queue_undo[2]
-                    and tuple(self.queue.upcoming) == self.queue_undo[1])
+        return bool(self.queue_undo and self.queue_undo.applies(self.queue))
 
     def undo_queue(self):
         if self.can_undo_queue():
-            previous, _, _, selected = self.queue_undo
-            self.queue_undo = None
-            self.queue.restore(previous)
-            self.queue_edited(selected, focus=True)
+            edit, self.queue_undo = self.queue_undo, None
+            self.queue.restore(edit.before)
+            self.queue_edited(edit.selection, focus=True)
 
     def save_queue_as_playlist(self):
         ids = ([self.current.id] if self.current else []) + self.queue.upcoming
@@ -2905,6 +2909,7 @@ class Window(QMainWindow):
             menu.addAction(self.text("Cancel library work"), self.cancel_library_work)
         elif getattr(self, "pending_gain", None):
             menu.addAction(self.text("Resume ReplayGain analysis"), self.resume_gain)
+        menu.addAction(self.text("Library health…"), lambda: self.run_maintenance("health"))
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
         menu.exec(self.cursor().pos())
@@ -2918,7 +2923,7 @@ class Window(QMainWindow):
             if profile := self.server_profile(track):
                 self.open_music_servers(server_id=profile.id, album_id=track.remote_album)
         else:
-            self.navigate("Album", (track.album, track.album_artist or track.artist))
+            self.navigate("Album", self.db.edition_key(track.id))
 
     def server_profile(self, track):
         return self.db.resolve_music_server(track.server_id)
@@ -3418,12 +3423,20 @@ class Window(QMainWindow):
 
     def run_maintenance(self, operation):
         action, status = {
+            "health": (self.db.library_health, "Checking the library index…"),
             "duplicates": (self.db.find_duplicates, "Checking files for exact duplicates…"),
             "artwork": (self.db.prune_artwork, "Pruning unused artwork…"),
             "files": (self.db.verify_files, "Checking music locations…"),
         }[operation]
         def finish(result):
-            if operation == "duplicates":
+            if operation == "health":
+                if result:
+                    fields = ("Local tracks", "Missing files", "Missing artwork", "Missing artist or album",
+                              "Tracks with a known exact copy")
+                    report = "\n".join(f"{self.text(name)}   {count:,}" for name, count in zip(fields, result))
+                    QMessageBox.information(self, self.text("Library health"), report + "\n\n" + self.text(
+                        "Based on the current index. Use Find exact duplicate files to refresh and review matches."))
+            elif operation == "duplicates":
                 self.navigate("Duplicates")
                 self.notify(f"{result:,} files have an exact copy in the library.")
             elif operation == "files":

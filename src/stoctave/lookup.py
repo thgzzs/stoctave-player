@@ -429,7 +429,7 @@ def apply(host, tracks, album, **changes):
     host.refresh_mode()
     if album is not None and changes.get("fields"):
         fresh = host.db.track(tracks[0].id)
-        host.navigate("Album", (fresh.album, fresh.album_artist or fresh.artist))
+        host.navigate("Album", host.db.edition_key(fresh.id))
     else:
         host.capture_page()
         host.render()

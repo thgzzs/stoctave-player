@@ -92,8 +92,9 @@ def show_local(host):
         f"{host.text(section)} · {title} · {artist}" for section, _, title, artist in rows])
     if selected is not None:
         section, key, title, artist = rows[selected]
-        if section == "Unplayed albums":
-            host.navigate("Album", (title, artist))
+        if section in ("Unplayed albums", "Unfinished albums"):
+            if group := host.db.edition_key(key):
+                host.navigate("Album", group)
         else:
             host.play_track(key)
 

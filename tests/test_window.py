@@ -131,7 +131,7 @@ class WindowTests(unittest.TestCase):
                             else:
                                 releases.setCurrentRow(row)
                                 QTest.keyClick(releases, Qt.Key.Key_Return)
-                            self.assertEqual(window.selection, ("Album", (album, artist)))
+                            self.assertEqual(window.selection, ("Album", (album, artist, "")))
                             self.qt.processEvents()
                             detail = window.page.findChild(AlbumDetailLayout)
                             self.assertTrue(detail.wide)

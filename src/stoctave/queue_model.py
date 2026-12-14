@@ -151,6 +151,8 @@ class PlayQueue:
 
     def restore(self, snapshot):
         self.upcoming, self.order, self.pinned = snapshot
+        if self.current is None:
+            self.cycle = self.upcoming.copy()
         self._refill = None
 
     def remove(self, rows):
@@ -159,26 +161,76 @@ class PlayQueue:
         if self.order is not None:
             self.order = [rank for i, rank in enumerate(self.order) if i not in rows]
 
+    def _place(self, positions, moved):
+        """Anchor moved runs before their next visible neighbor, also after unshuffle."""
+        self._refill = None
+        self.upcoming = [self.upcoming[i] for i in positions]
+        if self.order is not None:
+            # Occurrences, not track IDs. Keep unrelated entries in original order.
+            anchors = {}
+            run = []
+            for index in positions:
+                if index in moved:
+                    run.append(index)
+                elif run:
+                    anchors[index] = run
+                    run = []
+            restored = []
+            if positions[0] in moved and anchors:
+                restored.extend(anchors.pop(next(iter(anchors))))
+            for index in sorted((i for i in positions if i not in moved), key=self.order.__getitem__):
+                restored.extend(anchors.get(index, ()))
+                restored.append(index)
+            restored.extend(run)
+            ranks = [0] * len(positions)
+            for rank, index in enumerate(restored):
+                ranks[index] = rank
+            self.order = [ranks[i] for i in positions]
+        if self.current is None:
+            self.cycle = self.upcoming.copy()
+
     def reorder(self, rows, before):
-        selected = sorted({i for i in rows if 0 <= i < len(self.upcoming)})
-        if not selected:
+        count = len(self.upcoming)
+        moved = {i for i in rows if 0 <= i < count}
+        if not moved:
             return []
-        keys = [self.upcoming[i] for i in selected]
-        before = min(len(self.upcoming), max(0, before)) - sum(i < before for i in selected)
-        if selected == list(range(before, before + len(keys))):
-            return selected
-        self.remove(set(selected))
-        self.insert(before, keys)
-        return list(range(before, before + len(keys)))
+        before = min(count, max(0, before)) - sum(i < before for i in moved)
+        selected = list(range(before, before + len(moved)))
+        if moved != set(selected):
+            positions = [i for i in range(count) if i not in moved]
+            positions[before:before] = sorted(moved)
+            self._place(positions, moved)
+        return selected
 
     def move(self, rows, delta):
-        selected = {i for i in rows if 0 <= i < len(self.upcoming)}
-        original = selected.copy()
+        count = len(self.upcoming)
+        selected = {i for i in rows if 0 <= i < count}
+        positions = list(range(count))
+        moved = set()
         for i in sorted(selected, reverse=delta > 0):
             target = i + delta
-            if 0 <= target < len(self.upcoming) and target not in selected:
-                # Swap slots in one pass, including their positions in the restored order.
-                self.upcoming[i], self.upcoming[target] = self.upcoming[target], self.upcoming[i]
+            if 0 <= target < count and target not in selected:
+                positions[i], positions[target] = positions[target], positions[i]
+                moved.add(i)
                 selected.remove(i)
                 selected.add(target)
-        return sorted(selected) if selected != original else []
+        if not moved:
+            return []
+        self._place(positions, moved)
+        return sorted(selected)
+
+
+class QueueEdit:
+    """One undo step bound to the exact occurrences and playback state."""
+    def __init__(self, queue, rows):
+        self.before = queue.snapshot()
+        self.selection = sorted(set(rows))
+        self.current = queue.current
+        self.after = None
+
+    def finish(self, queue):
+        self.after = queue.snapshot()
+        return self if self.before != self.after else None
+
+    def applies(self, queue):
+        return self.current == queue.current and self.after == (queue.upcoming, queue.order, queue.pinned)
