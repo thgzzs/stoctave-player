@@ -144,7 +144,7 @@ def online_menu(host, anchor, track, album=None):
 
 def identify_file(host, track):
     from shutil import which
-    from PySide6.QtWidgets import QInputDialog, QLineEdit
+    from PySide6.QtWidgets import QLineEdit
     from .fingerprint import matches
 
     helper = which("fpcalc")
@@ -152,22 +152,40 @@ def identify_file(host, track):
         host.notify("Using tag search. File identification requires fpcalc and a standalone audio file.")
         lookup(host, track, None, "details")
         return
-    key, accepted = QInputDialog.getText(
-        host, host.text("Identify this file"), host.text(
-            "Enter an AcoustID application key to send this file’s audio fingerprint and duration. The key is used once. "
-            "Leave it blank to search MusicBrainz by tags."),
-        QLineEdit.EchoMode.Password)
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Identify this file"))
+    dialog.resize(min(440, host.screen().availableGeometry().width()-32), 280)
+    layout = stack(dialog, margins=16, spacing=8)
+    hint = label(host.text("Send the audio fingerprint and duration to AcoustID. Keys are used once. "
+                           "Leave both fields empty to search MusicBrainz by tags."), "muted")
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
+    app_key, user_key = QLineEdit(), QLineEdit()
+    for entry, title in ((app_key, "Application key"), (user_key, "User key if required")):
+        entry.setAccessibleName(host.text(title))
+        entry.setEchoMode(QLineEdit.EchoMode.Password)
+        layout.addWidget(label(host.text(title)))
+        layout.addWidget(entry)
+    actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    actions.accepted.connect(dialog.accept)
+    actions.rejected.connect(dialog.reject)
+    layout.addWidget(actions)
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
+    key, user = app_key.text().strip(), user_key.text().strip()
+    app_key.clear()
+    user_key.clear()
+    dialog.deleteLater()
     if not accepted:
         return
-    if not key.strip():
+    if not key and not user:
         lookup(host, track, None, "details")
         return
-    if len(key) > 128:
-        host.notify("The AcoustID application key is too long.")
+    if not key or max(len(key), len(user)) > 128:
+        host.notify("Check the AcoustID application and user keys.")
         return
     client = online_client(host)
     options = fetch(host, "AcoustID", lambda stop: matches(
-        client, helper, track.source_path or track.path, key.strip(), stop), timeout=38,
+        client, helper, track.source_path or track.path, key, stop, user_key=user), timeout=38,
         message="Identifying this audio file…")
     if options is None:
         return
@@ -255,8 +273,6 @@ def preview_details(host, track, proposed, count, album, release):
              host.text("Catalog only. Writing audio tags is a separate action.")]
     if conflicts:
         lines.append(host.text("Conflicting fields") + " — " + ", ".join(conflicts))
-    if host.db.recording_id(track.id) not in ("", recording) or host.db.online_details(track.id)[0] not in ("", release):
-        lines.append(host.text("Applying this match will replace an existing identifier."))
     context = label("\n".join(lines), "muted")
     context.setWordWrap(True)
     layout.addWidget(context)
@@ -384,7 +400,24 @@ def write_details(host, track):
 
 
 def apply(host, tracks, album, **changes):
+    from PySide6.QtWidgets import QMessageBox
     try:
+        if changes.get("release") or changes.get("recording"):
+            slots = ",".join("?" for _ in tracks)
+            current = {key: (edition, song) for key, edition, song in host.db.query(
+                f"SELECT track,release_id,recording_id FROM online_details WHERE track IN ({slots})",
+                tuple(track.id for track in tracks))}
+            conflicts = sum(bool((edition and changes.get("release") and edition != changes["release"])
+                                 or (song and changes.get("recording") and song != changes["recording"]))
+                            for edition, song in current.values())
+            if conflicts:
+                answer = QMessageBox.question(host, host.text("Replace saved match?"),
+                    host.text("This selection replaces a saved recording or release ID on {count} track(s). "
+                              "Replace those identifiers?").format(count=conflicts),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            changes["confirmed_ids"] = current
         host.db.apply_online_details(tracks, **changes)
     except (OSError, ValueError, DatabaseError) as exc:
         host.notify(str(exc))

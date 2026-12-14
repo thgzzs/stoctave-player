@@ -96,17 +96,23 @@ def main():
         window.explore_page.switch("Music servers")
         capture(window, destination / "stoctave-servers.webp")
 
-        def history_controls():
+        def modal(name):
             dialog = app.activeModalWidget()
             try:
-                capture(dialog, destination / "stoctave-sync.webp")
+                capture(dialog, destination / f"stoctave-{name}.webp")
             finally:
                 dialog.reject()
 
-        QTimer.singleShot(200, history_controls)
+        QTimer.singleShot(200, lambda: modal("sync"))
         window.configure_listenbrainz(window)
         window.preferences()
-        window.settings_view.tabs.setCurrentIndex(window.settings_view.about_tab)
+        from stoctave.connectivity import diagnostics
+        tabs = window.settings_view.tabs
+        tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == "Library"))
+        capture(window, destination / "stoctave-privacy.webp")
+        QTimer.singleShot(200, lambda: modal("connections"))
+        diagnostics(window, window.settings_view)
+        tabs.setCurrentIndex(window.settings_view.about_tab)
         capture(window, destination / "stoctave-about.webp")
         window.leave_preferences()
         window.navigate("Playlist", playlist_key)

@@ -46,6 +46,17 @@ class RoadmapOnlineTests(unittest.TestCase):
         self.assertEqual((release, fields["recording_id"]), (RELEASE, RECORDING))
         self.assertEqual(urlsplit(opener.call_args.args[0].full_url).path, "/ws/2/recording/" + RECORDING)
 
+    def test_acoustid_personal_key_is_single_use_and_body_only(self):
+        opener = Mock(return_value=io.BytesIO(b'{"status":"error","error":{"code":21}}'))
+        client = OnlineClient(opener)
+        with patch.object(fingerprint, "calculate", return_value=(72, "AQADtFKe4L38LHY76OX")):
+            with self.assertRaisesRegex(ValueError, "requires a user key"):
+                fingerprint.matches(client, "fpcalc", "file.wav", "app-secret", Event(), user_key="personal-secret")
+        request = opener.call_args.args[0]
+        self.assertEqual(parse_qs(request.data.decode())["user"], ["personal-secret"])
+        self.assertNotIn("secret", request.full_url)
+        self.assertFalse(client.cache)
+
     def test_station_list_round_trip_retains_existing_identity_and_omits_private_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

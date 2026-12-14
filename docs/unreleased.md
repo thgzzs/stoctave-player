@@ -2,6 +2,14 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.11.0
+
+[Release notes](release-0.11.0.md) · [Network controls](privacy.md) · [Queue and audio measurements](benchmarks.md)
+
+- Shuffle and repeat preserve queue occurrences across session saves. Previous history is bounded.
+- Offline mode, delivery review, server diagnostics, local recommendations, lyric timing and timed radio share the existing catalog and playback engine.
+- Gain staging, conflict confirmation and interrupted tag recovery have dedicated regression checks.
+
 ## Stoctave 0.10.0
 
 [Release notes](release-0.10.0.md)

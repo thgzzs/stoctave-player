@@ -1,5 +1,85 @@
 # Performance and audio verification
 
+## Queue and audio measurements for 0.11.0
+
+The comparison uses 0.10.0 at `779f2fb` and the 0.11.0 implementation at `41abf2b`. Both ran on the same AMD EPYC 9V74 virtual machine, ext4, Debian 13, Python 3.13.5, PySide6 6.12.1 offscreen and GStreamer 1.26.2. Results describe software sinks and generated media. OS caches remained warm. No physical endpoint, cold boot, wide-area service or personal 100,000-recording library was measured.
+
+### Startup and search
+
+Run `tools/online_benchmark.py` with the same After the Rain FLAC and `--rows 100000`. Alternate builds in four pairs, reversing order on each pair. Each process starts with an empty profile, samples idle memory eight times, plays five local and five loopback trials and searches 31 distinct terms in a synthetic catalog. Cells show the median and range across four process results.
+
+| Measurement | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Offline first paint, ms | 256.57 (246.04–340.22) | 254.40 (237.58–260.26) |
+| Idle RSS, MiB | 92.22 (92.13–92.24) | 92.32 (92.30–92.34) |
+| Local first buffer, ms | 4.93 (4.84–5.01) | 4.90 (4.77–4.93) |
+| Loopback HTTP first buffer, ms | 5.17 (5.06–5.25) | 5.16 (5.03–7.01) |
+| Indexed search p50, ms | 0.665 (0.66–0.68) | 0.695 (0.66–0.71) |
+| Indexed search p95, ms | 0.76 (0.73–0.99) | 1.03 (0.94–1.13) |
+| Table redraw p50, ms | 22.77 (21.97–23.86) | 22.61 (22.19–23.58) |
+| Table redraw p95, ms | 42.04 (40.98–47.14) | 41.52 (39.05–42.23) |
+
+Search tail latency rose. The new recommendation shelves run on request in a worker. Calling `matching.local_picks` seven times on the same synthetic layout took 104.81–107.10 ms. The album query still groups the catalog. Each shelf returns eight entries by default, with a hard limit of 24.
+
+A separate run of `tools/library_benchmark.py` used 500 alternating copies of the first two six-second FLAC fixtures described below, 100,000 synthetic search rows and 25 seconds of playback per build. Import went from 544.8 to 618.1 files/s, unchanged rescan from 31,192 to 41,808 files/s. Five idle seconds used 55.1 vs 41.8 ms of CPU and median RSS of 112.4 vs 112.6 MiB. Playback took 1.02 vs 1.27 CPU seconds at a median 117.6 MiB on both builds. Treat these single trials as observations, especially the 12–16 ms rescans.
+
+### Queue cost and sustained playback
+
+Use `tools/queue_benchmark.py` against each source tree via PYTHONPATH. One warm-up and 200 measured Next / Back / Play next sequences per size, 21 SQLite session writes. The table shows median / p95 for 100,000 upcoming IDs with shuffle off. The list implementation remains in place. Full session serialization dominates, so position-only saves stay separate.
+
+| Operation | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Next, µs | 9.94 / 22.67 | 10.03 / 23.55 |
+| Back, µs | 14.16 / 15.44 | 10.01 / 14.46 |
+| Play next, µs | 22.40 / 23.80 | 10.14 / 15.54 |
+| Save, ms | 16.56 / 17.63 | 16.31 / 20.71 |
+
+Previous retains the most recent 256 positions, including after saving, reopening and importing a longer legacy session. This limit is independent of listening events, play counts and uploads. New shuffled sessions retain a rank per occurrence. Legacy sessions can only reconstruct ranks from their stored cycle. The regression suite checks all 256 four-position sequences and a 10,000-advance repeat loop.
+
+Run `tools/session_benchmark.py MUSIC --queue 100000 --seconds 300` once per build. Generate 24 album folders, each with one six-second mono FLAC at 48 kHz and a distinct solid-color 600 × 600 cover.png. For index i from 0 to 23 use a sine at 220 + 10i Hz, cover hue 15i, artist Band (i mod 4), album Disc ii and title Cut ii. The 1280 × 800 window scrolls the album grid twice, 20 viewport grabs each. Cold means the player artwork cache was cleared. The event loop includes a 10 ms sleep. A clocked fakesink measures handoff delay beyond the previous buffer duration.
+
+| One five-minute run | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Cold grid p50 / p95, ms | 1.91 / 6.73 | 1.85 / 7.14 |
+| Warm grid p50 / p95, ms | 1.74 / 2.35 | 1.89 / 2.48 |
+| First observed output including queue setup, ms | 69.80 | 71.99 |
+| Event loop p50 / p95 / max, ms | 10.11 / 10.86 / 103.76 | 10.11 / 10.95 / 108.23 |
+| RSS start / peak / end, MiB | 114.53 / 126.57 / 126.57 | 113.58 / 125.81 / 125.81 |
+| Process CPU seconds | 11.38 | 11.35 |
+| Track changes / background scans requested / peak deferred imports | 49 / 5 / 0 | 49 / 5 / 0 |
+| Output gaps over 50 ms | 0 | 0 |
+
+Both ended with 5,378,016 bytes in the art cache. The candidate grew by 12.23 MiB. A single run cannot establish long-term stability. The longest UI interval exceeded 100 ms on both versions.
+
+### Sample continuity and recovery
+
+Run `tools/transition_check.py` with localhost excluded from proxies. The clocked S16LE appsink captured the exact deterministic mono PCM in each pair, with zero missing or repeated samples. Inputs are two half-second WAV sections. The CUE case uses adjacent ranges in one file. The HTTP fixture exercises a local Subsonic ping, stream URL creation and HTTP playback. The second server item reuses the probe. No buffering polls fired. Short transient states between polls are possible.
+
+| Transition | Frames | Boundary delay, ms | Server resolution, ms | First buffer after load, ms |
+| --- | ---: | ---: | ---: | ---: |
+| CUE range → next range | 48,000 | 6.59 | — | 14.28 / 0.97 |
+| Server → server | 48,000 | 10.83 | 4.312 / 0.140 | 20.63 / 5.65 |
+| Local → server | 48,000 | 11.41 | 2.057 | 5.56 / 5.51 |
+| Server → local | 48,000 | 9.92 | 1.701 | 4.43 / 4.61 |
+| 48 → 44.1 kHz | 46,050 | 11.76 | — | 3.94 / 5.45 |
+
+These wall-clock gaps preclude a claim of seamless remote transitions. Separate tests cover the local FLAC → WAV handoff, rejected credentials, unavailable tracks, stale responses, missing files and manual local-copy recovery. The loopback timing run contains no simulated outage.
+
+### Gain and clipping
+
+Run `tools/headroom.py`. The input is one second of 947 Hz, 98% full scale, 48 kHz mono, 48,000 samples. Track gain +3 dB with peak 0.98 and album gain −2 dB with peak 0.99 use the player's fallback gain calculation. Count samples at either signed 16-bit rail after output conversion. The test boosts one EQ band near the tone.
+
+| ReplayGain | Preamp / EQ, dB | Absolute peak | Rail samples |
+| --- | ---: | ---: | ---: |
+| Off | 0 / 0 | 32,112 | 0 |
+| Track | +6 / 0 | 32,754 | 0 |
+| Track | +6 / +6 | 32,768 | 31,941 |
+| Album | +6 / +6 | 32,768 | 31,750 |
+| Track | −9 / +6 | 22,714 | 0 |
+| Album | −9 / +6 | 18,035 | 0 |
+
+The flat reference was sample-identical. ReplayGain peak protection alone cannot account for later EQ boosts. Attenuation now precedes EQ and the controls warn about boosts. Start flat, prefer cuts and leave more headroom than the combined boost. The −9 dB example worked for this tone only. No limiter or always-on processing was added. Physical output and bit-perfect playback remain unverified.
+
 ## Library browsing in 0.9.0
 
 Median elapsed time per SQLite catalog call on a warm synthetic library. These timings exclude image decoding, layout, screen painting and playback.

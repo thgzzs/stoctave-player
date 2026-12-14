@@ -11,7 +11,10 @@
 | `folders.py`, `scan_trace.py` | Qt directory events, retry timers and opt-in scan markers |
 | `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
 | `listenbrainz.py`, `listenbrainz_ui.py`, `navidrome.py` | [Opt-in history](history-sync.md), session routes, one dispatcher, rate limits, provider requests and streaming quality |
-| `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and the transport-independent play queue |
+| `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and audio handoff |
+| `queue_model.py` | Per-occurrence ranks in shuffled sessions, Play next priority, repeat refills and the 256-entry Previous limit |
+| `sources.py`, `connectivity.py` | Source selection, lazy stream resolution, radio timer, network policy and redacted connection reports |
+| `matching.py` | Recording and release evidence, confirmed local and server candidates and local discovery queries |
 | `cue.py`, `loudness.py`, `tags.py` | Local CUE parsing, cached ReplayGain measurements and transactional file-tag updates |
 | `windows_media.py`, `packaging/windows-media.cpp` | Optional Windows SDK media session. A background worker publishes state and native messages return commands to Qt. |
 

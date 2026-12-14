@@ -678,7 +678,8 @@ class Catalog:
             db.execute("""DELETE FROM musicbrainz_misses WHERE query IN
                 (SELECT query FROM musicbrainz_misses ORDER BY expires DESC, query LIMIT -1 OFFSET 512)""")
 
-    def apply_online_details(self, tracks, *, fields=None, release=None, recording=None, lyrics=None, cover=None, lyrics_provider=None):
+    def apply_online_details(self, tracks, *, fields=None, release=None, recording=None, lyrics=None, cover=None,
+                             lyrics_provider=None, confirmed_ids=None):
         fields = fields or {}
         allowed = {"title", "artist", "album", "album_artist", "year"}
         if fields.keys() - allowed or any(not isinstance(value, str) or not value.strip() or len(value) > 250
@@ -691,6 +692,11 @@ class Catalog:
                                       (track.id,)).fetchone()
                 if snapshot != (track.title, track.artist, track.album, track.album_artist, track.year):
                     raise ValueError("The library changed. Open a fresh lookup before applying results.")
+                if confirmed_ids is not None:
+                    saved = db.execute("SELECT release_id,recording_id FROM online_details WHERE track=?",
+                                       (track.id,)).fetchone() or ("", "")
+                    if confirmed_ids.get(track.id, ("", "")) != saved:
+                        raise ValueError("The saved match changed. Review it again before replacing it.")
                 if fields:
                     db.execute("UPDATE tracks SET " + ",".join(f"{key}=?" for key in fields) + " WHERE id=?",
                                (*fields.values(), track.id))

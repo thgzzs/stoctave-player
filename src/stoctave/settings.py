@@ -5,8 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QKeySequence
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QSystemTrayIcon, QTabWidget, QWidget,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from .i18n import LANGUAGES
 from .identity import APP_NAME
+from .connectivity import open_link
 from .ui import (ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
                  stylesheet, theme_palette, widget_palette)
 
@@ -447,7 +448,7 @@ class SettingsPage(QWidget):
         content.addWidget(self.release_notes)
         self.release_link = button(self.t("View release on GitHub"), self.open_release, style="flat")
         content.addWidget(self.release_link)
-        content.addWidget(button(self.t("Source and credits"), lambda: QDesktopServices.openUrl(QUrl(updates.REPOSITORY)),
+        content.addWidget(button(self.t("Source and credits"), lambda: open_link(self.host, updates.REPOSITORY),
                                  style="flat"))
         self.show_releases(self.host.release_history or updates.OFFLINE_NOTES, checked=bool(self.host.release_history))
 
@@ -459,7 +460,7 @@ class SettingsPage(QWidget):
 
     def open_release(self):
         if release := self.release_choice.currentData():
-            QDesktopServices.openUrl(QUrl(release.url))
+            open_link(self.host, release.url)
 
     def show_releases(self, releases, *, checked=True):
         self.release_choice.clear()

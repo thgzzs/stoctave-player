@@ -16,7 +16,9 @@ The sandbox has its own profile, read-only access to the standard Music director
 
 The [first build](https://github.com/thgzzs/stoctave-player/actions/runs/49121350817) used Stoctave 0.9.0 on Ubuntu 24.04 CI. Its bundle was 57,056,944 bytes and the application tree was 293,018,513 bytes before the additional Qt binding cleanup. Neither number includes shared runtime installation costs. Three fresh processes with networking disabled reached their first offscreen frame in 838.7, 476.5 and 487.1 ms. Peak RSS through that frame was 122,408, 122,592 and 122,532 KiB. Timing starts inside Python before importing Qt and excludes launching the sandbox. Each run used a new library, imported a generated WAV and advanced playback with a clocked software sink.
 
-The probe also found FLAC, Vorbis, Opus, WAV, HTTP, equalizer and libav AAC, APE and WMA elements. Factory discovery does not establish playback of each format. Physical output and switching, removable volumes, credential persistence, MPRIS inside the sandbox and broader decoder testing remain open. [Pilot workflow](https://github.com/thgzzs/stoctave-player/blob/main/.github/workflows/flatpak.yml)
+The probe also found FLAC, Vorbis, Opus, WAV, HTTP, equalizer and libav AAC, APE and WMA elements. Factory discovery does not establish playback of each format. The [0.11.0 pilot](https://github.com/thgzzs/stoctave-player/actions/runs/49206587331) produced a 51,716,032-byte bundle and 246,615,292-byte application tree. Three new profiles reached first frame in 778.8, 469.9 and 459.1 ms. Peak RSS ranged from 123,348 to 123,672 KiB.
+
+A fourth network-isolated run acquired the MPRIS session name, imported a read-only folder and advanced playback on WAV, FLAC, Vorbis, Opus, AAC in M4A and MP3. Missing credential storage returned no stored password. Physical output and switching, removable volumes, desktop keyring persistence and interactions with a real media controller remain open. [Pilot workflow](https://github.com/thgzzs/stoctave-player/blob/main/.github/workflows/flatpak.yml)
 
 ## Trimmed pilot in 0.10.0
 

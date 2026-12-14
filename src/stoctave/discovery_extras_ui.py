@@ -1,12 +1,12 @@
 """Explore bookmarks and on-demand ListenBrainz recommendations."""
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget, QListWidgetItem, QWidget
 
 from .discovery_extras import bookmark, created_for, recommendations
 from .lookup import choose, fetch
 from .matching import local_picks
 from .online import LookupError
+from .connectivity import open_link
 from .ui import ActionGrid, WheelScroll, button, label, stack
 
 
@@ -72,7 +72,7 @@ class LinksPage(QWidget):
             except LookupError as error:
                 self.host.notify(str(error))
                 return
-            QDesktopServices.openUrl(QUrl(url))
+            open_link(self.host, url)
 
     def remove(self):
         if item := self.listing.currentItem():
@@ -152,7 +152,7 @@ def show_recommendations(host):
                     host.play_track(selected)
             else:
                 link = f"https://musicbrainz.org/recording/{recording}" if recording else f"https://listenbrainz.org/playlist/{identity}"
-                QDesktopServices.openUrl(QUrl(link))
+                open_link(host, link)
 
     def queue_selected():
         if (row := listing.currentRow()) >= 0 and (key := selected_key(row)):

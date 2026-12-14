@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.10.0 release notes](docs/release-0.10.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.11.0 release notes](docs/release-0.11.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.10.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.11.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -60,8 +60,12 @@ Use the system Python when creating the environment so it can see the distributi
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Stoctave's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The spectrum and waveform controls are in **Settings → Appearance**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
+- Shuffle keeps repeated tracks and **Play next** in order when you turn it off. Repeat-all reshuffles each pass. **Previous** remembers 256 positions. Listening history stays separate.
+- Choose a lyrics source and adjust its timing per track. Positive offsets delay the lines. Use **From your library** for forgotten favorites, unplayed albums and recent additions.
 
 ### Online sources and history
+
+- In **Settings → Library**, apply **Offline mode** to stop streams and pause requests and uploads. **Connection checks** tests one destination at a time. Set an optional radio timer to advance to the queue. [Privacy, backups and provider controls](docs/privacy.md)
 
 - The Song and Album pages offer **Online lookup** for details, artwork, and lyrics. Use **Discover → Radio** to find a station or enter a direct stream or playlist URL. Select a station and choose **Check connection** to test its address. Stations play live, while the upcoming queue holds tracks. Online requests start from an explicit action.
 - Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Stoctave closes. Automatic checking is opt-in.
@@ -69,11 +73,17 @@ Use the system Python when creating the environment so it can see the distributi
 - **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
 - Use **Discover → Music servers** to browse a Navidrome collection by album, artist, recently added, most played, favorite albums, or genre where supported. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable. **Play local copy** can recover from a failed stream when the library has a matching file.
 - **Import server playlist** and **Copy to music server** transfer one-way Navidrome snapshots. **Radio → Station library** imports, edits and exports saved stations. **Discover → Links** keeps album and show links and can open public ListenBrainz recommendations.
-- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key.
+- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key plus a user key when required. Both are entered for one lookup.
 - In **Settings → Library → Listening history sync**, connect to ListenBrainz or choose one destination per music server for this session. Sharing and Now Playing both start off. [Eligibility, privacy and retry guidance](docs/history-sync.md)
 - In **Discover → Music servers**, choose Original or an optional MP3 bitrate cap for the selected server. Playing shows the requested and reported rates separately.
 
-## Folder monitoring measurements
+## Performance
+
+On an AMD EPYC 9V74 virtual machine with ext4, Debian 13, Python 3.13.5, PySide6 6.12.1 offscreen and GStreamer 1.26.2, four runs of each build compared 0.10.0 (`779f2fb`) with 0.11.0 (`41abf2b`). For 0.11.0, first paint took 238–260 ms, idle RSS was 92.30–92.34 MiB and first local FLAC output took 4.77–4.93 ms. Search p95 on 100,000 synthetic rows rose from 0.73–0.99 to 0.94–1.13 ms.
+
+One five-minute run per build with 24 tagged FLACs, distinct covers, 100,000 queue positions and five background scans recorded no software output gaps above 50 ms. Physical devices and native large-library results remain open. [Full comparison and reproduction steps](docs/benchmarks.md)
+
+### Folder monitoring measurements
 
 On a Debian 13 development host (AMD EPYC 9V74, virtual ext4, warm cache), a 15-track fixture library triggered three scans in ten minutes with polling and zero with the 0.8.0 event prototype, both idle and during repeat playback. With Qt offscreen, two seven-trial runs detected a copied three-track album in a median of 398 and 399 ms (382–443 ms overall). [Workload, build details and limits](docs/benchmarks.md#folder-monitoring-in-the-080-development-build)
 
@@ -101,6 +111,7 @@ FFmpeg generates the integration test music and is optional at runtime. See [con
 | [Album and queue](docs/stoctave-album-queue.webp) | [Focus](docs/stoctave-focus.webp) | [Light theme](docs/stoctave-light.webp) |
 | [Playlist](docs/stoctave-playlist.webp) | [Equalizer](docs/stoctave-equalizer.webp) | [About](docs/stoctave-about.webp) |
 | [Music servers](docs/stoctave-servers.webp) | [History sync](docs/stoctave-sync.webp) | [Flatpak pilot](docs/flatpak.md) |
+| [Network settings](docs/stoctave-privacy.webp) | [Connection checks](docs/stoctave-connections.webp) | [Privacy guide](docs/privacy.md) |
 | [Compact](docs/stoctave-compact.webp) | [Portrait](docs/stoctave-portrait.webp) | [Brand assets](docs/brand/README.md) |
 
 Capture these views from Qt with disposable recordings and artwork. The fixtures stay outside the shipping packages.

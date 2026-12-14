@@ -52,13 +52,21 @@ def calculate(helper, filename, canceled):
         raise LookupError("Chromaprint could not fingerprint this audio file.") from None
 
 
-def matches(client, helper, filename, key, canceled):
+def matches(client, helper, filename, key, canceled, *, user_key=""):
+    from .connectivity import require_network
+    require_network()
     seconds, fingerprint = calculate(helper, filename, canceled)
-    payload = urlencode({"client": key, "duration": seconds, "fingerprint": fingerprint,
-                         "meta": "recordings", "format": "json"}).encode("ascii")
+    fields = {"client": key, "duration": seconds, "fingerprint": fingerprint,
+              "meta": "recordings", "format": "json"}
+    if user_key:
+        fields["user"] = user_key
+    payload = urlencode(fields).encode("ascii")
     data = client.data("AcoustID", "https://api.acoustid.org/v2/lookup", canceled, cache=False, body=payload)
     if not isinstance(data, dict) or data.get("status") != "ok" or not isinstance(data.get("results"), list):
-        raise LookupError("AcoustID could not complete the lookup. Check the application key.")
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict) and error.get("code") == 21:
+            raise LookupError("AcoustID requires a user key. Retry with both keys or search by tags.")
+        raise LookupError("AcoustID could not complete the lookup. Check your keys or search by tags.")
     found = {}
     for result in data["results"][:15]:
         if not isinstance(result, dict) or type(score := result.get("score")) not in (int, float) or not 0 < score <= 1:

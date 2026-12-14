@@ -24,6 +24,15 @@ def set_offline(enabled):
         offline.clear()
 
 
+def open_link(host, url):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    if offline.is_set():
+        host.notify(OFFLINE)
+        return
+    QDesktopServices.openUrl(QUrl(url))
+
+
 def report(clients):
     # Never interpolate server names, exceptions, account IDs, paths or URLs.
     lines = ["Network disabled by user" if offline.is_set() else "Network allowed",

@@ -85,7 +85,7 @@ class PlayerChecks(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.addCleanup(connectivity.set_offline, False)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.db = Catalog(self.root / "profile")
         self.db.save_music_server(PROFILE)
         self.remote, = self.db.server_tracks(PROFILE, [
@@ -98,8 +98,11 @@ class PlayerChecks(unittest.TestCase):
             with wave.open(str(paths[-1]), "wb") as f:
                 f.setparams((1, 2, 44100, 0, "NONE", ""))
                 f.writeframes(bytes(44100 * 8))
-        scan(self.db, paths, playback, lambda *_: None, lambda: False)
-        return [self.db.file_track_ids(str(path))[0] for path in paths]
+        result = scan(self.db, paths, playback, lambda *_: None, lambda: False)
+        self.assertEqual(result[:3], (4, 0, 0), result)
+        files = {Path(track.path).name: track.id for track in self.db.tracks() if not track.streamed}
+        self.assertEqual(set(files), {path.name for path in paths})
+        return [files[path.name] for path in paths]
 
     def window(self):
         sink = Gst.ElementFactory.make("fakesink")
@@ -259,6 +262,24 @@ class PlayerChecks(unittest.TestCase):
             for name in ("Studio", "Live", "Remastered", "Compilation"):
                 conflicts = evidence(self.db.track(b), dict(album=name, duration=8000, artist="Sample"))
                 self.assertEqual(conflicts, ["album", "duration"])
+
+    def test_album_replacement_needs_confirmation_and_rechecks_ids(self):
+        from PySide6.QtWidgets import QMessageBox
+        from stoctave.lookup import apply
+        tracks = [self.db.track(key) for key in self.locals()[:2]]
+        self.db.apply_online_details(tracks[1:], release="saved", recording="song")
+        w = self.window()
+        try:
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as confirm:
+                apply(w, tracks, ("album", "artist"), release="different", fields={"year": "2000"})
+                confirm.assert_called_once()
+            self.assertEqual(self.db.online_details(tracks[1].id)[0], "saved")
+            self.assertEqual(self.db.track(tracks[0].id).year, tracks[0].year)
+            with self.assertRaisesRegex(ValueError, "saved match changed"):
+                self.db.apply_online_details(tracks, release="different", confirmed_ids={})
+            self.assertEqual(self.db.online_details(tracks[0].id)[0], "")
+        finally:
+            w.quit_player()
 
     def test_lyric_choice_and_timing_without_network(self):
         from stoctave.lyrics import selected_lyrics
