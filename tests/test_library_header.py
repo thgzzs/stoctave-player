@@ -101,3 +101,27 @@ class HeaderTests(unittest.TestCase):
                     self.assertTrue(new.hasFocus())
                     self.assertTrue(new.property("keyboardFocus"))
             w.hide()
+
+    def test_mini_top_and_recovery_keep_normal_preference(self):
+        w = self.window()
+        w.settings.update(always_on_top=False, mini_top=True)
+        w.set_mode("Mini player")
+        self.assertTrue(w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        w.move(-5000, -5000)
+        w.keep_on_screen()
+        self.assertTrue(w.screen().availableGeometry().contains(w.frameGeometry().center()))
+        w.resize(520, w.height())
+        w.set_mode("")
+        self.assertFalse(w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        w.set_mode("Mini player")
+        self.assertEqual(w.width(), 520)
+
+    def test_bypass_does_not_discard_settings(self):
+        w = self.window()
+        profile = w.dsp | dict(bypass=True, bands=[4]*10, preamp=6, balance=.4, replaygain=True,
+                               limiter=True, auto_headroom=True)
+        active = w.output_dsp(profile, False)
+        self.assertFalse(any(active["bands"]))
+        self.assertFalse(any(active[key] for key in ("preamp", "balance", "limiter", "auto_headroom", "replaygain")))
+        self.assertEqual(profile["bands"], [4]*10)
+        self.assertTrue(w.output_dsp(profile | {"bypass": False}, False)["limiter"])

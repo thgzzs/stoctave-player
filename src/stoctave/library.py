@@ -894,6 +894,13 @@ class Catalog:
                 ranked.append((-sum(scores), title.casefold(), key))
         return [key for _, _, key in sorted(ranked)[:45]]
 
+    def local_counts(self):
+        """Use the same credit and release boundaries as the album browser."""
+        return self.query("""SELECT coalesce(sum(n),0),count(nullif(album,'')) FROM (
+            SELECT t.album,count(*) AS n FROM tracks t LEFT JOIN online_details d ON d.track=t.id
+            WHERE missing=0 AND server_id=''
+            GROUP BY t.album,coalesce(nullif(t.album_artist,''),t.artist),coalesce(d.release_id,''))""")[0]
+
     def edition_key(self, key):
         """Discs share an edition. Unconfirmed tracks never inherit a confirmed match."""
         rows = self.query("""SELECT album, coalesce(nullif(album_artist,''),artist),coalesce(d.release_id,'')

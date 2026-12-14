@@ -34,6 +34,26 @@ class AudioToolsTests(unittest.TestCase):
             metadata["comment"] = ["Unrelated metadata preserved"]
             metadata.save()
 
+    def test_classical_tag_browser_is_paged_cancellable_and_local(self):
+        from stoctave.matching import classical_page
+        from stoctave.library import Catalog, scan
+        from stoctave import playback
+
+        for i, path in enumerate((self.first, self.second)):
+            tags = FLAC(path)
+            tags["composer"] = ["Fauré"]
+            tags["work"] = ["Requiem"]
+            tags["movement"] = [f"Part {i}"]
+            tags.save()
+        db = Catalog(self.root / "catalog")
+        scan(db, [self.root], playback, lambda *_: None, lambda: False)
+        first, cursor = classical_page(db, "FAURÉ requiem", 0, lambda: False, limit=1)
+        second, _ = classical_page(db, "part", cursor, lambda: False)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(first[0][0], second[0][0])
+        self.assertEqual(classical_page(db, "", 0, lambda: True), ([], None))
+
     def test_partial_batch_undo_rejects_files_changed_since_save(self):
         third = self.root / "third.flac"
         shutil.copyfile(self.first, third)

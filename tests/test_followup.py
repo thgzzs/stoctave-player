@@ -29,7 +29,9 @@ class QueueMoves(unittest.TestCase):
             b.reorder(rows, target)
             self.assertEqual(a.dump(), b.dump())
             self.assertTrue(edit.finish(a).applies(a))
+            first = b.upcoming[0]
             b.shuffle(False)
+            self.assertEqual(b.upcoming[0], first)
             self.assertFalse(edit.applies(b))
             a.restore(edit.before)
             self.assertEqual(a.dump(), PlayQueue(state).dump())
@@ -59,6 +61,7 @@ class Editions(unittest.TestCase):
             self.assertEqual([r[0] for r in local_picks(db)[1][1]], [4])
             self.assertEqual([r[0] for r in local_picks(db, 1)[3][1]], [2])
             self.assertEqual(len(db.albums(editions=True)), 3)
+            self.assertEqual(db.local_counts(), (5, 3))
             self.assertEqual(len(db.tracks(group=("album", ("Record", "Artist")), ids=True)), 5)
             self.assertEqual(db.library_health(lambda: False), (5, 0, 5, 0, 0))
 

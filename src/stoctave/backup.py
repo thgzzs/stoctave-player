@@ -112,7 +112,8 @@ def save_archive(catalog, destination, stopped):
             for item in catalog.artwork.iterdir():
                 check()
                 if re.fullmatch("[0-9a-f]{64}", item.name) and item.is_file() and not item.is_symlink():
-                    data = item.read_bytes()
+                    with item.open("rb") as source:
+                        data = source.read(ART_LIMIT + 1)
                     if len(data) > ART_LIMIT or sha256(data).hexdigest() != item.name:
                         raise ValueError("Artwork changed or is damaged. Previous backup retained.")
                     archive.writestr("artwork/" + item.name, data)

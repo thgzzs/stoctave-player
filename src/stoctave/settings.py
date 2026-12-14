@@ -333,6 +333,13 @@ class SettingsPage(QWidget):
         self.reserve = self.check("Automatic headroom", self.dsp.get("auto_headroom", False))
         self.reserve.setToolTip(self.t("Reduce gain before EQ by the sum of positive boosts plus 1 dB."))
         self.row(form, "", self.reserve)
+        self.limiter = self.check("Soft limiter", self.dsp.get("limiter", False))
+        self.limiter.setEnabled(self.host.engine.supports("rglimiter"))
+        self.limiter.setToolTip(self.t("Uses floating-point processing and softens loud peaks."))
+        self.row(form, "", self.limiter)
+        self.bypass = self.check("Bypass audio effects", self.dsp.get("bypass", False))
+        self.bypass.setToolTip(self.t("Skip ReplayGain, EQ, preamp, balance and protection. Volume may change."))
+        self.row(form, "", self.bypass)
         self.balance = QSlider(Qt.Orientation.Horizontal)
         self.balance.setRange(-100, 100)
         self.balance.setValue(round(100 * self.dsp["balance"]))
@@ -397,7 +404,8 @@ class SettingsPage(QWidget):
         self.tray = self.check("Show notification-area controls", self.original.get("tray", False))
         self.notifications = self.check("Show notifications", self.original.get("notifications", True))
         self.close_to_tray = self.check("Keep playing when the window is closed", self.original.get("close_to_tray", False))
-        for field in (self.always_on_top, self.notifications, self.tray, self.close_to_tray):
+        self.mini_top = self.check("Keep mini player on top", self.original.get("mini_top", False))
+        for field in (self.always_on_top, self.mini_top, self.notifications, self.tray, self.close_to_tray):
             content.addWidget(field)
         self.tray.setEnabled(tray_available)
         self.close_to_tray.setEnabled(tray_available)
@@ -555,13 +563,14 @@ class SettingsPage(QWidget):
             return
         dsp = dict(replaygain=self.gain.isChecked(), album_gain=self.album_gain.isChecked(),
                    bands=self.host.dsp["bands"], preamp=self.preamp.value(), auto_headroom=self.reserve.isChecked(),
+                   limiter=self.limiter.isChecked(), bypass=self.bypass.isChecked(),
                    balance=self.balance.value() / 100, spectrum=self.analyzer.isChecked(),
                    spectrum_bands=self.spectrum_size.currentData())
         hidden = [item.data(Qt.ItemDataRole.UserRole) for i in range(self.navigation.count())
                   if (item := self.navigation.item(i)).checkState() == Qt.CheckState.Unchecked]
         updates = dict(theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
                        scale=self.scale.value(), language=self.language.currentData(), hidden_nav=hidden,
-                       always_on_top=self.always_on_top.isChecked(), tray=self.tray.isChecked(),
+                       always_on_top=self.always_on_top.isChecked(), mini_top=self.mini_top.isChecked(), tray=self.tray.isChecked(),
                        notifications=self.notifications.isChecked(),
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
                        waveform=self.waveform.isChecked(), visual=self.visual.currentData(), transport_spectrum=self.dock_analyzer.isChecked(),

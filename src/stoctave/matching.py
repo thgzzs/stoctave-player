@@ -52,3 +52,34 @@ def evidence(track, proposed):
     if duration and track.duration and abs(track.duration-duration) > 2000:
         differences.append("duration")
     return differences
+
+
+def classical_page(db, query, after, stopped, limit=100):
+    """Read embedded classical fields only on request. Do not index audio again."""
+    from pathlib import Path
+    from .tags import load_tags, TAG_ERRORS
+
+    results = []
+    terms = query.casefold().split()
+    while not stopped():
+        rows = db.query("""SELECT id,path,title,artist FROM tracks WHERE id>? AND missing=0 AND server_id=''
+            AND cue_path='' ORDER BY id LIMIT 128""", (after,))
+        if not rows:
+            break
+        for after, path, title, artist in rows:
+            if stopped():
+                return [], None
+            try:
+                tags = load_tags(Path(path))
+                fields = [", ".join(map(str, tags.get(key, ())))[:240]
+                          for key in ("composer", "work", "movement", "movementname", "movementnumber")]
+            except TAG_ERRORS:
+                continue
+            if not any(fields):
+                continue
+            label = " · ".join(dict.fromkeys(item for item in [*fields, title, artist] if item))
+            if all(term in label.casefold() for term in terms):
+                results.append((after, label))
+                if len(results) >= limit:
+                    return results, after
+    return results, None

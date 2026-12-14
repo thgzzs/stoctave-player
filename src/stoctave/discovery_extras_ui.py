@@ -173,3 +173,31 @@ def show_recommendations(host):
     listing.setCurrentRow(0)
     layout.addWidget(ActionGrid([open_action, enqueue, button(host.text("Close"), dialog.accept, style="flat")]))
     dialog.exec()
+
+
+def browse_classical(host):
+    from .matching import classical_page
+
+    query, ok = QInputDialog.getText(host, host.text("Classical tags"),
+                                     host.text("Composer, work or movement (leave blank to browse)"))
+    if not ok:
+        return
+    cursor = 0
+    while cursor is not None:
+        page = fetch(host, "Library", lambda stop: classical_page(host.db, query, cursor, stop.is_set),
+                     timeout=300, message="Reading classical tags from local files…")
+        if not page:
+            return
+        rows, cursor = page
+        if not rows:
+            host.notify("No matching embedded classical tags.")
+            return
+        titles = [text for _, text in rows]
+        if cursor is not None:
+            titles.append(host.text("More results…"))
+        selected = choose(host, "Classical tags", titles)
+        if selected is None:
+            return
+        if selected < len(rows):
+            host.navigate("Track", rows[selected][0])
+            return

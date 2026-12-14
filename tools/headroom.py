@@ -10,7 +10,7 @@ from stoctave.loudness import fallback_gain
 from stoctave.playback import AudioEngine, Gst
 
 
-def capture(path, mode, preamp, boost, index=5, protect=False):
+def capture(path, mode, preamp, boost, index=5, protect=False, limiter=False):
     sink = Gst.ElementFactory.make("appsink")
     sink.set_property("sync", False)
     sink.set_property("emit-signals", True)
@@ -29,7 +29,7 @@ def capture(path, mode, preamp, boost, index=5, protect=False):
     try:
         engine.configure_dsp(replaygain=bool(mode), album_gain=album, preamp=preamp,
                              bands=[boost if band == index else 0 for band in range(10)],
-                             auto_headroom=protect, meter=True)
+                             auto_headroom=protect, meter=True, limiter=limiter)
         engine.meter_messages(True)
         engine.volume(1.0)
         gain = fallback_gain((3, .98, -2, .99, ""), album, preamp) if mode else 0
@@ -71,3 +71,7 @@ if __name__ == "__main__":
                     if clipped:
                         assert peak >= -.001
                     print(frequency, mode or "flat", preamp, eq, protect, max(map(abs, pcm)), clipped, round(peak, 3))
+            if AudioEngine.supports("rglimiter"):
+                pcm, peak = capture(path, "track", 6, 6, index, limiter=True)
+                assert len(pcm) == len(original)
+                print(frequency, "soft limiter", sum(v in (-32768, 32767) for v in pcm), round(peak, 3))

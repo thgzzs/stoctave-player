@@ -49,7 +49,7 @@ NAV = (
     ("Genres", "genre"), ("Folders", "folder"), ("Explore", "explore"), ("Favorites", "heart"), ("Listening history", "history"),
 )
 DEFAULT_DSP = dict(replaygain=False, album_gain=False, bands=[0] * 10, preamp=0, balance=0,
-                   spectrum=False, spectrum_bands=32, auto_headroom=False)
+                   spectrum=False, spectrum_bands=32, auto_headroom=False, limiter=False, bypass=False)
 QUEUE_PAGE_SIZE = 100
 
 
@@ -177,6 +177,7 @@ class Window(QMainWindow):
         self.sidebar_visible = self.settings.get("sidebar", True)
         self.compact_pane = None
         self.mode = ""
+        QApplication.instance().screenRemoved.connect(self.keep_on_screen, Qt.ConnectionType.QueuedConnection)
         self.scan_thread = None
         self.maintenance = None
         self.tray = None
@@ -663,8 +664,7 @@ class Window(QMainWindow):
             self.update_inspector()
 
     def home(self, layout):
-        count, albums = self.db.query("""SELECT count(*),count(DISTINCT CASE WHEN album<>'' THEN album END)
-            FROM tracks WHERE missing=0 AND server_id=''""")[0]
+        count, albums = self.db.local_counts()
         tracks_label = self.text("track" if count == 1 else "tracks")
         albums_label = self.text("album" if albums == 1 else "albums")
         self.library_header.set_page("Home", f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
@@ -2299,7 +2299,7 @@ class Window(QMainWindow):
             self.prepared_key = upcoming.id if upcoming else None
 
     def track_gain(self, track):
-        if track and not track.streamed and self.dsp.get("replaygain"):
+        if track and not track.streamed and self.dsp.get("replaygain") and not self.dsp.get("bypass"):
             return fallback_gain(self.db.replaygain(track.id), self.dsp.get("album_gain", False), self.dsp.get("preamp", 0))
         return 0.0
 
@@ -2819,9 +2819,12 @@ class Window(QMainWindow):
         self.volume_readout.setText(level)
 
     def processing_summary(self):
-        filters = {"reserve": "Automatic headroom", "rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
+        filters = {"reserve": "Automatic headroom", "rgvolume": "ReplayGain", "equalizer-10bands": "EQ",
+                   "rglimiter": "Soft limiter", "volume": "Preamp", "audiopanorama": "Balance"}
         processing = [self.text(filters[key]) for key in self.engine.filters if key in filters
                       and (key != "equalizer-10bands" or any(self.dsp["bands"]))]
+        if self.dsp.get("bypass"):
+            processing = [self.text("DSP bypass")]
         if self.volume < 100 or self.muted:
             processing.append(self.text("Muted" if self.muted or not self.volume else "App volume"))
         return " · ".join(processing) if processing else self.text("GStreamer → system audio")
@@ -2834,7 +2837,10 @@ class Window(QMainWindow):
 
     def output_dsp(self, dsp, transport_spectrum, visual=None):
         show = dsp["spectrum"] and (visual or self.settings.get("visual", "spectrum")) == "spectrum"
-        return dsp | {"meter": True, "spectrum": self.engine.supports("spectrum") and (show or transport_spectrum)}
+        output = dsp.copy()
+        if output.pop("bypass", False):
+            output.update(replaygain=False, preamp=0, balance=0, bands=[0]*10, auto_headroom=False, limiter=False)
+        return output | {"meter": True, "spectrum": self.engine.supports("spectrum") and (show or transport_spectrum)}
 
     def output_menu(self):
         menu = PlayerMenu(self)
@@ -2871,6 +2877,10 @@ class Window(QMainWindow):
 
     def set_mode(self, mode):
         old = self.mode
+        if old == "Mini player" and mode != old:
+            self.settings["mini_width"] = self.width()
+        if mode == "Mini player" and old != mode:
+            self.mini_was_maximized = self.isMaximized()
         self.mode = mode
         if mode == "Full screen" and old != mode:
             self.fullscreen_was_maximized = self.isMaximized()
@@ -2907,12 +2917,31 @@ class Window(QMainWindow):
                 self.showMaximized()
             else:
                 self.showNormal()
+        if mode == "Mini player" or old == "Mini player":
+            self.apply_window_flags()
         if mode == "Mini player":
+            if self.isMaximized():
+                self.showNormal()
             self.setMinimumSize(455, 195)
-            self.resize(min(840, self.screen().availableGeometry().width()), max(195, self.ui_size(165)))
+            width = self.settings.get("mini_width", 620)
+            self.resize(min(width, self.screen().availableGeometry().width()), max(195, self.ui_size(165)))
+            self.keep_on_screen()
         elif old == "Mini player":
             self.setMinimumSize(455, 380)
             self.resize(getattr(self, "regular_size", self.size()))
+            if not mode and getattr(self, "mini_was_maximized", False):
+                self.showMaximized()
+            else:
+                self.keep_on_screen()
+
+    def keep_on_screen(self, *_):
+        if self.closing or not self.isVisible() or self.isMaximized() or self.isFullScreen():
+            return
+        bounds = self.screen().availableGeometry()
+        self.resize(self.size().boundedTo(bounds.size()))
+        frame = self.frameGeometry()
+        self.move(max(bounds.left(), min(frame.left(), bounds.right() - frame.width() + 1)),
+                  max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1)))
 
     def refresh_mode(self):
         if not getattr(self, "mode_container", None):
@@ -2945,6 +2974,8 @@ class Window(QMainWindow):
         if self.tag_undo:
             menu.addAction(self.text("Review undo of last tag batch…"),
                            lambda: self.preview_tags((self.tag_undo, [], False), undo=True))
+        from .discovery_extras_ui import browse_classical
+        menu.addAction(self.text("Browse classical tags…"), lambda: browse_classical(self))
         menu.addAction(self.text("Library health…"), lambda: self.run_maintenance("health"))
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
@@ -4322,6 +4353,9 @@ class Window(QMainWindow):
         self.settings_view.tabs.setCurrentWidget(self.settings_view.audio_tab)
 
     def toggle_equalizer(self):
+        if self.dsp.get("bypass"):
+            self.audio_preferences()
+            return
         if self.equalizer_popup is None:
             from .equalizer import EqualizerPopup
 
@@ -4336,7 +4370,7 @@ class Window(QMainWindow):
             popup.preset.setFocus(Qt.FocusReason.PopupFocusReason)
 
     def apply_equalizer(self, bands):
-        if bands == self.dsp["bands"]:
+        if self.dsp.get("bypass") or bands == self.dsp["bands"]:
             return
         if not self.engine.update_equalizer(bands):
             self.notify(self.text("The GStreamer equalizer plug-in is unavailable."))
@@ -4479,7 +4513,8 @@ class Window(QMainWindow):
             self.set_mode("")
 
     def apply_window_flags(self):
-        wanted = self.settings.get("always_on_top", False)
+        wanted = self.settings.get("always_on_top", False) or (
+            self.mode == "Mini player" and self.settings.get("mini_top", False))
         if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) != wanted:
             visible = self.isVisible()
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, wanted)
@@ -4521,6 +4556,8 @@ class Window(QMainWindow):
     def save_state(self):
         if self.restoring_backup:
             return
+        if self.mode == "Mini player":
+            self.settings["mini_width"] = self.width()
         settings = dict(self.settings)
         if not self.mode and self.rail.isVisible() and self.inspector.isVisible():
             settings["panels"] = self.split.sizes()

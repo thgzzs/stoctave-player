@@ -182,6 +182,11 @@ class PlayQueue:
                 restored.extend(anchors.get(index, ()))
                 restored.append(index)
             restored.extend(run)
+            if self.pinned:
+                # Play Next reserves the leading slots, even across a boundary edit.
+                priority = positions[:self.pinned]
+                pinned = set(priority)
+                restored = priority + [i for i in restored if i not in pinned]
             ranks = [0] * len(positions)
             for rank, index in enumerate(restored):
                 ranks[index] = rank

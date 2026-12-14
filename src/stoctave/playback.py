@@ -474,15 +474,16 @@ class AudioEngine:
             self.meter.set_property("post-messages", enabled)
 
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
-                      spectrum=False, spectrum_bands=32, auto_headroom=False, meter=False):
-        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands, auto_headroom, meter)
+                      spectrum=False, spectrum_bands=32, auto_headroom=False, meter=False, limiter=False):
+        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands, auto_headroom, meter, limiter)
         if profile == self.dsp_profile and (self.update_equalizer(bands) or not any(bands)):
             return
         filters = {}
         for kind, enabled in [
             ("rgvolume", replaygain), ("reserve", auto_headroom),
             ("equalizer-10bands", any(bands) or self.supports("equalizer-10bands")),
-            ("volume", preamp != 0), ("audiopanorama", balance != 0), ("spectrum", spectrum),
+            ("volume", preamp != 0), ("audiopanorama", balance != 0),
+            ("rglimiter", limiter), ("spectrum", spectrum),
         ]:
             if enabled:
                 element = Gst.ElementFactory.make("volume" if kind == "reserve" else kind)
@@ -523,7 +524,7 @@ class AudioEngine:
                     continue
                 if kind == "equalizer-10bands" and preamp < 0:
                     items.append(filters["volume"])
-                if kind == "equalizer-10bands":
+                if kind == "equalizer-10bands" and not limiter:
                     # Flat EQ passes audio through. Double precision avoids truncating
                     # high-resolution PCM while negotiating the equalizer's input format.
                     endian = "LE" if sys.byteorder == "little" else "BE"
@@ -531,7 +532,7 @@ class AudioEngine:
                     precision.set_property("caps", Gst.Caps.from_string(
                         f"audio/x-raw,format={{S16{endian},F64{endian}}}"))
                     items.append(precision)
-                elif kind == "audiopanorama" and "equalizer-10bands" in filters:
+                elif kind == "audiopanorama" and "equalizer-10bands" in filters and not limiter:
                     items.append(Gst.ElementFactory.make("audioconvert"))
                 items.append(element)
             if level:
