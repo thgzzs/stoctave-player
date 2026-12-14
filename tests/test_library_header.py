@@ -1,0 +1,103 @@
+"""Library navigation must not move under a stationary pointer."""
+from tempfile import TemporaryDirectory
+import unittest
+
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+from stoctave.app import Window
+from stoctave.library import Catalog
+from stoctave.playback import AudioEngine, Gst
+
+
+class HeaderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        Gst.init(None)
+        cls.app.setStyle("Fusion")
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = Catalog(folder.name)
+
+    def populate(self):
+        for i in range(40):
+            self.db.write("""INSERT INTO tracks(path,title,artist,album,album_artist,genre,year,disc,number,mtime,
+                size,codec,duration,rate,depth,channels,bitrate,artwork,added,favorite)
+                VALUES (?,?,'Artist',?,'','','',1,1,0,0,'FLAC',6000,48000,16,1,0,'',0,1)""",
+                (f"fixture-{i}.flac", f"Cut {i}", f"Record {i}"))
+
+    def window(self, scale=100):
+        self.db.configure("preferences", dict(scale=scale, language="pt-BR", reduce_motion=True))
+        w = Window(self.db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+        self.addCleanup(w.quit_player)
+        w.resize(1366, 768)
+        w.show()
+        return w
+
+    def bounds(self, w):
+        for _ in range(3):
+            self.app.processEvents()
+        title, = [b for b in w.page.findChildren(QLabel, "heading") if b.isVisible()]
+        buttons = [b for b in w.page.findChildren(QPushButton, "tab") if b.isVisible()]
+        self.assertEqual(len(buttons), 4)
+        point = title.mapTo(w, QPoint())
+        baseline = point.y() + (title.height() - title.fontMetrics().height()) // 2 + title.fontMetrics().ascent()
+        bounds = []
+        for b in buttons:
+            box = QRect(b.mapTo(w, QPoint()), b.size())
+            self.assertTrue(w.rect().contains(box))
+            self.assertGreaterEqual(b.width(), b.fontMetrics().horizontalAdvance(b.text()) + 8)
+            self.assertFalse(any(box.intersects(other) for other in bounds))
+            bounds.append(box)
+        return (point, baseline, title.font().pixelSize(), title.font().weight(), bounds), buttons
+
+    def cycle(self, w):
+        w.navigate("Home")
+        initial, controls = self.bounds(w)
+        for index, name in ((1, "Albums"), (2, "Songs"), (3, "Favorites"), (0, "Home")):
+            point = initial[-1][index].center()
+            button = controls[index]
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=button.mapFrom(w, point))
+            self.assertEqual(w.selection[0], name)
+            if name == "Albums":
+                w.toggle_album_view()
+                self.assertEqual(self.bounds(w)[0], initial)
+                w.toggle_album_view()
+            scroll = w.active_scroll.verticalScrollBar()
+            scroll.setValue(scroll.maximum())
+            actual, controls = self.bounds(w)
+            self.assertEqual(actual, initial)
+            self.assertTrue(controls[index].property("chosen"))
+            self.assertTrue(controls[index].rect().contains(controls[index].mapFrom(w, point)))
+        return initial
+
+    def test_empty_populated_scroll_and_panels(self):
+        w = self.window()
+        empty = self.cycle(w)
+        self.populate()
+        self.assertEqual(empty, self.cycle(w))
+        w.toggle_sidebar()
+        self.cycle(w)
+        w.toggle_inspector()
+        self.cycle(w)
+        w.split.setSizes([210, 500, 330])
+        self.cycle(w)
+
+    def test_translated_tabs_keyboard_and_scale(self):
+        self.populate()
+        for scale in (85, 155):
+            w = self.window(scale)
+            for size in ((640, 780), (1024, 768), (1920, 900)):
+                w.resize(*size)
+                self.cycle(w)
+                _, controls = self.bounds(w)
+                controls[0].setFocus(Qt.FocusReason.TabFocusReason)
+                for old, new in zip(controls, controls[1:]):
+                    QTest.keyClick(old, Qt.Key.Key_Tab)
+                    self.assertTrue(new.hasFocus())
+                    self.assertTrue(new.property("keyboardFocus"))
+            w.hide()

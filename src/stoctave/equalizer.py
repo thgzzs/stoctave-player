@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QSlider, QStyle, QWidget
 
-from .ui import ChoiceBox, GlassPanel, blend, label, stack
+from .ui import RADIUS_TRANSPORT, ChoiceBox, GlassPanel, blend, label, stack
 
 
 FREQUENCIES = ((29, "29"), (59, "59"), (119, "119"), (237, "237"), (474, "474"), (947, "947"),
@@ -88,7 +88,7 @@ class EqualizerPopup(QWidget):
         self.setAccessibleName(host.text("Equalizer"))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         root = stack(self, margins=2)
-        panel = GlassPanel(host.colors(), radius=21, vertical=True, floating=True, bright=True, opacity=246)
+        panel = GlassPanel(host.colors(), radius=RADIUS_TRANSPORT, vertical=True, floating=True, bright=True, opacity=246)
         root.addWidget(panel)
         content = stack(panel, margins=(16, 12, 16, 14), spacing=11)
 

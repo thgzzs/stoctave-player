@@ -1,8 +1,80 @@
 """Size the player in Qt logical pixels. Each pane uses its own available space."""
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import QBoxLayout, QSizePolicy, QStackedWidget, QWidget
 
-from .ui import ElidedLabel, stack
+from .ui import ActionGrid, ElidedLabel, button, chosen, icon, label, stack
+
+
+def page_inset(width):
+    return max(10, min(36, round(width * .024)))
+
+
+class LibraryHeader(QWidget):
+    """A fixed sibling of the scrolling page. All four pages share the same widgets."""
+    pages = ("Home", "Albums", "Songs", "Favorites")
+
+    def __init__(self, host):
+        super().__init__(host.page)
+        self.host = host
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.box = stack(self, spacing=3)
+        self.row = QWidget()
+        line = stack(self.row, horizontal=True, spacing=8)
+        self.title = label("", "heading")
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        line.addWidget(self.title, 1)
+        self.toggle = host.control("List view", "list", host.toggle_album_view)
+        self.toggle.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        line.addWidget(self.toggle)
+        self.box.addWidget(self.row)
+        self.description = label("", "muted")
+        self.description.setWordWrap(True)
+        self.description.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.box.addWidget(self.description)
+        self.buttons = []
+        for name in self.pages:
+            title = host.text("Overview" if name == "Home" else name)
+            self.buttons.append(button(title, lambda checked=False, target=name: host.navigate(target), style="tab"))
+        self.tabs = ActionGrid(self.buttons, columns=4)
+        self.tabs.setObjectName("tabs")
+        self.tabs.setMaximumWidth(host.ui_size(520))
+        self.box.addWidget(self.tabs)
+        self.album_hint = host.text("Browse albums by title")
+        self.count_hint = f"999,999,999 {host.text('tracks')}  ·  999,999,999 {host.text('albums')}"
+        self.set_page("Home")
+
+    def set_page(self, page, subtitle=""):
+        self.title.setText(self.host.text("Your library" if page == "Home" else page))
+        self.description.setText(self.album_hint if page == "Albums" else subtitle)
+        self.toggle.setVisible(page == "Albums")
+        if page == "Albums":
+            name, symbol = ("List view", "list") if self.host.album_grid else ("Artwork view", "grid")
+            self.toggle.setToolTip(self.host.text(name))
+            self.toggle.setAccessibleName(self.host.text(name))
+            self.toggle.setIcon(icon(symbol, self.host.colors()["text"]))
+        for target, control in zip(self.pages, self.buttons):
+            chosen(control, target == page)
+        self.fit()
+
+    def fit(self):
+        width = self.host.page.width()
+        inset = page_inset(width)
+        self.box.setContentsMargins(inset, min(inset, 17), inset, 0)
+        self.row.setFixedHeight(max(self.title.fontMetrics().height(), self.toggle.height()))
+        metrics = self.description.fontMetrics()
+        height = max(metrics.boundingRect(0, 0, max(1, width-2*inset), 1000,
+                     Qt.TextFlag.TextWordWrap, text).height() for text in (self.album_hint, self.count_hint))
+        self.description.setFixedHeight(max(metrics.height(), height))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if hasattr(self, "count_hint") and event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange,
+                                                           QEvent.Type.DevicePixelRatioChange):
+            self.fit()
 
 
 class PageBody(QWidget):
@@ -16,7 +88,7 @@ class PageBody(QWidget):
         self.fit(800)
 
     def fit(self, width):
-        inset = max(10, min(36, round(width * .024)))
+        inset = page_inset(width)
         if self.inset != inset:
             self.inset = inset
             self.flow.setContentsMargins(inset, min(inset, 20), inset, min(inset, 20))

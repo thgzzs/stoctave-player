@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from .i18n import LANGUAGES
 from .identity import APP_NAME
 from .connectivity import open_link
-from .ui import (ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
+from .ui import (RADIUS_XL, RADIUS_TRANSPORT, ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
                  stylesheet, theme_palette, widget_palette)
 
 SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
@@ -59,7 +59,7 @@ class SettingsPage(QWidget):
         self.surfaces = []
         self.setObjectName("settingsPage")
         root = stack(self, margins=(2, 0, 2, 2), spacing=0)
-        panel = self.surface(window.colors(), 21, floating=True)
+        panel = self.surface(window.colors(), RADIUS_TRANSPORT, floating=True)
         root.addWidget(panel)
         self.panel_layout = stack(panel, margins=(23, 17, 23, 17), spacing=14)
 
@@ -130,7 +130,7 @@ class SettingsPage(QWidget):
         page = QWidget()
         page.setObjectName("settingsPage")
         layout = stack(page, margins=(1, 12, 1, 4))
-        card = self.surface(self.host.colors(), 16)
+        card = self.surface(self.host.colors(), RADIUS_XL)
         card.setMaximumWidth(840)
         centered = QWidget()
         row = stack(centered, horizontal=True)

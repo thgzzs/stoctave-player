@@ -32,13 +32,13 @@ from .loudness import analyze, fallback_gain
 from .lyrics import selected_lyrics, read_lyrics_file
 from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
-from .responsive import AdaptiveRow, FocusStage, PageBody
+from .responsive import AdaptiveRow, FocusStage, LibraryHeader, PageBody
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
     ActionGrid, AlbumCard, AlbumDetailLayout, AlbumGrid, Artwork, Canvas, ChoiceBox, CollectionRow, ElidedLabel,
     FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
-    QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
+    RADIUS_PANEL, RADIUS_TRANSPORT, RADIUS_XL, SearchEdit, QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
 from .waveform import WaveformLoader
@@ -286,8 +286,6 @@ class Window(QMainWindow):
         edge = min(self.ui_size(size), round(size * 1.20))
         control = button(self.text(name), action, style=style, picture=image, color=color, size=edge)
         control.setIconSize(QSize(min(self.ui_size(18), 23), min(self.ui_size(18), 23)))
-        if style == "round" and edge != 40:
-            control.setStyleSheet(f"QPushButton#round {{ border-radius:{edge // 2}px; }}")
         return control
 
     def build(self):
@@ -319,7 +317,7 @@ class Window(QMainWindow):
         self.split.setHandleWidth(7)
         base.addWidget(self.split, 1)
 
-        self.rail = GlassPanel(self.colors(), radius=18, vertical=True, floating=True)
+        self.rail = GlassPanel(self.colors(), radius=RADIUS_PANEL, vertical=True, floating=True)
         self.rail.setObjectName("rail")
         self.rail.setMinimumWidth(self.ui_size(171))
         self.rail.setMaximumWidth(390)
@@ -364,7 +362,7 @@ class Window(QMainWindow):
         bar.addWidget(self.control("Toggle navigation", "leftpanel", self.toggle_sidebar))
         bar.addWidget(self.back_button)
         bar.addWidget(self.forward_button)
-        self.search = QLineEdit()
+        self.search = SearchEdit()
         self.search.setPlaceholderText(self.text("Search your music"))
         self.search.setAccessibleName(self.text("Search your music"))
         self.search.setToolTip(self.text('Try artist:"Miles Davis", path:"Live Demos", codec:FLAC, or rating:4+'))
@@ -396,7 +394,12 @@ class Window(QMainWindow):
         middle.addWidget(tools)
         self.page = QWidget()
         self.page.setObjectName("content")
-        self.page_layout = stack(self.page)
+        pages = stack(self.page)
+        self.library_header = LibraryHeader(self)
+        pages.addWidget(self.library_header)
+        self.page_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.page_layout.setSpacing(0)
+        pages.addLayout(self.page_layout, 1)
         self.page_transition = PageFade(self.page)
         middle.addWidget(self.page, 1)
         self.notice_label = label(self.notice, "muted")
@@ -406,7 +409,7 @@ class Window(QMainWindow):
         middle.addWidget(self.notice_label)
         self.split.addWidget(self.center)
 
-        self.inspector = GlassPanel(self.colors(), radius=18, vertical=True, floating=True)
+        self.inspector = GlassPanel(self.colors(), radius=RADIUS_PANEL, vertical=True, floating=True)
         self.inspector.setObjectName("inspector")
         self.inspector.setMinimumWidth(self.ui_size(206))
         self.inspector.setMaximumWidth(400)
@@ -612,6 +615,10 @@ class Window(QMainWindow):
             self.explore_page.hide()
         self.empty(self.page_layout)
         view, detail = self.selection
+        self.library_header.setVisible(view in LibraryHeader.pages)
+        if view in LibraryHeader.pages and view != "Home":
+            self.library_header.set_page(view)
+            self.page.layout().activate()
         if view == "Explore":
             from .explore import ExplorePage
 
@@ -649,9 +656,7 @@ class Window(QMainWindow):
             FROM tracks WHERE missing=0 AND server_id=''""")[0]
         tracks_label = self.text("track" if count == 1 else "tracks")
         albums_label = self.text("album" if albums == 1 else "albums")
-        header = QWidget()
-        self.heading(stack(header), "Your library", subtitle=f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
-        layout.addWidget(AdaptiveRow(header, self.library_tabs("Overview"), self.ui_size(210)))
+        self.library_header.set_page("Home", f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
         if self.pins:
             self.pinned_section(layout)
         newest = self.db.tracks(sort="added", limit=1)
@@ -685,18 +690,6 @@ class Window(QMainWindow):
     def show_local(self):
         from .discovery_extras_ui import show_local
         show_local(self)
-
-    def library_tabs(self, current):
-        tabs = QFrame()
-        tabs.setObjectName("tabs")
-        tabs.setMaximumWidth(self.ui_size(520))
-        buttons = []
-        for name, page in (("Overview", "Home"), ("Albums", "Albums"), ("Songs", "Songs"), ("Favorites", "Favorites")):
-            entry = button(self.text(name), lambda _checked=False, page=page: self.navigate(page), style="tab")
-            chosen(entry, name == current)
-            buttons.append(entry)
-        stack(tabs, margins=3).addWidget(ActionGrid(buttons, columns=4))
-        return tabs
 
     def pinned_section(self, layout):
         self.heading(layout, "Pinned", "Edit pins", self.edit_pins)
@@ -851,14 +844,8 @@ class Window(QMainWindow):
             layout.addWidget(AlbumGrid(tiles, self.ui_size(133)))
 
     def albums_page(self):
-        header = QWidget()
-        self.page_layout.addWidget(header)
-        caption, glyph = ("List view", "list") if self.album_grid else ("Artwork view", "grid")
-        view = self.control(caption, glyph, self.toggle_album_view)
-        self.heading(stack(header, margins=(20, 17, 28, 0)), "Albums", subtitle="Browse albums by title", control=view)
         layout = self.scroll_body()
         self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        layout.addWidget(self.library_tabs("Albums"))
         count = 24
         results = self.db.albums(count + 1, self.group_page * count, sort="title")
         if results:
@@ -1066,15 +1053,13 @@ class Window(QMainWindow):
                 subtitle = self.text("Similar titles, artists, albums or paths")
         album_detail = view == "Album" and bool(samples)
         artist_detail = view == "Group" and detail[0] == "artist"
-        if not (album_detail or artist_detail):
+        if not (album_detail or artist_detail or view in LibraryHeader.pages):
             self.heading(layout, title, subtitle=subtitle)
         if view == "Search" and self.db.fts:
             tolerance = QCheckBox(self.text("Include similar matches"))
             tolerance.setChecked(self.settings.get("nearby_search", False))
             tolerance.toggled.connect(self.toggle_nearby_search)
             layout.addWidget(tolerance, 0, Qt.AlignmentFlag.AlignLeft)
-        if view in ("Songs", "Favorites"):
-            layout.addWidget(self.library_tabs(view))
         actions = []
         play = button(self.text("Play all"),
                       lambda: self.play_collection(reader(0, -1, ids=True), skip_unavailable_head=view == "Playlist"),
@@ -1195,7 +1180,7 @@ class Window(QMainWindow):
         return panel
 
     def detail_hero(self, layout, title, subtitle, category, track):
-        panel = GlassPanel(self.colors(), radius=17, bright=True)
+        panel = GlassPanel(self.colors(), radius=RADIUS_XL, bright=True)
         cover = self.art.widget(track.artwork, track.album or track.title, min(188, self.ui_size(146)), ambient=True)
         column = QWidget()
         content = stack(column, spacing=7)
@@ -1575,7 +1560,7 @@ class Window(QMainWindow):
             self.render()
 
     def transport(self):
-        frame = GlassPanel(self.colors(), radius=19, bright=True, floating=True, opacity=204)
+        frame = GlassPanel(self.colors(), radius=RADIUS_TRANSPORT, bright=True, floating=True, opacity=204)
         self.transport_panel = frame
         row = QGridLayout(frame)
         row.setContentsMargins(14, 7, 14, 11)
@@ -1873,10 +1858,14 @@ class Window(QMainWindow):
         self.companion_inspector = self.song_is_current()
         tabs = QWidget()
         line = stack(tabs, horizontal=True, spacing=1)
+        choices = []
         for name in ("Playing", "Queue", "Lyrics"):
             tab = button(self.text(name), lambda _checked=False, tab=name: self.show_inspector(tab), style="tab")
             chosen(tab, name == self.inspect_view)
-            line.addWidget(tab, tab.fontMetrics().horizontalAdvance(tab.text()) + 10)
+            choices.append(tab)
+        selectors = ActionGrid(choices, columns=3)
+        selectors.grid.setSpacing(1)
+        line.addWidget(selectors, 1)
         line.addWidget(self.control("Close panel", "close", self.toggle_inspector, size=28))
         self.inspect_layout.addWidget(tabs)
         self.inspect_layout.addWidget(rule())
@@ -4472,7 +4461,7 @@ class Window(QMainWindow):
             self.saved_position = offset
 
     def update_toolbar(self):
-        self.tools.setMinimumHeight(min(self.ui_size(54), 62))
+        self.tools.setMinimumHeight(max(self.tools.sizeHint().height(), min(self.ui_size(54), 62)))
         self.toolbar_settings.setVisible(not self.rail.isVisibleTo(self.split))
         self.update_search_toolbar()
 

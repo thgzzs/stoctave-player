@@ -11,9 +11,24 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QDrag, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
+
+# Geometry in Qt logical pixels, independent of monitor pixel density.
+RADIUS_XS, RADIUS_SM, RADIUS_MD, RADIUS_LG = 4, 8, 10, 12
+RADIUS_XL, RADIUS_PANEL, RADIUS_TRANSPORT = 16, 18, 20
+RADIUS_FULL = None
+
+
+def full_radius(width, height):
+    return max(0, min(width, height) / 2)
+
+
+def radius_for(rect, role=RADIUS_FULL):
+    limit = full_radius(rect.width(), rect.height())
+    return limit if role is RADIUS_FULL else min(role, limit)
+
 
 TRACK_DRAG = "application/x-stoctave-track-ids"
 QUEUE_DISPLAY = Qt.ItemDataRole.UserRole + 1
@@ -175,7 +190,6 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     surface_edge = blend(c["line"], c["text"], .11).name()
     play_shadow = blend(c["accent"], c["bg"], .18).name()
     active_control = blend(c["raised"], c["accent"], .16).name()
-    pill = round(8 * text_scale / 100)
     close_hover = '#f8cbd5' if _luminance(c['bg']) > .5 else '#602940'
     sheet = f"""
     QWidget {{ color:{c['text']}; font-family:{sans}; font-size:13px; }}
@@ -183,7 +197,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
     QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
     QFrame#tabs {{ background:transparent; border:0; }}
-    QFrame#glassPanel {{ background:transparent; border:1px solid {soft_line}; border-radius:15px; }}
+    QFrame#glassPanel {{ background:transparent; border:1px solid {soft_line}; border-radius:{RADIUS_XL}px; }}
     QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
@@ -200,7 +214,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#trackMeta {{ {font_style(TRACK_META)} color:{c['dim']}; }}
     QLabel#tertiary {{ {font_style(TERTIARY)} color:{c['dim']}; }}
     QLabel#mono {{ font-family:{mono}; {font_style(READOUT)} color:{c['dim']}; }}
-    QPushButton {{ background:{c['raised']}; border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; {font_style(CONTROL)} }}
+    QPushButton {{ background:{c['raised']}; border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:{RADIUS_MD}px; {font_style(CONTROL)} }}
     QPushButton:hover {{ background:{c['hover']}; }}
     QLineEdit:focus {{ border:1px solid {c['accent']}; }}
     QPushButton:disabled {{ color:{c['dim']}; }}
@@ -213,20 +227,22 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#flat[readout="true"] {{ font-family:{mono}; {font_style(READOUT)} }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; {font_style(NAVIGATION)} }}
     QPushButton#tab {{ padding:{scale-4}px 5px; }}
-    QPushButton#nav, QPushButton#tab {{ border-radius:{pill}px; }}
-    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"] {{ background:{active_control}; color:{c['accent']}; border:1px solid transparent; border-radius:{pill}px; }}
+    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"] {{ background:{active_control}; color:{c['accent']}; border:1px solid transparent; }}
     QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton[keyboardFocus="true"], QPushButton#flat[keyboardFocus="true"], QPushButton#nav[keyboardFocus="true"],
     QPushButton#tab[keyboardFocus="true"], QPushButton#icon[keyboardFocus="true"], QPushButton#primary[keyboardFocus="true"] {{ border-color:{c['accent']}; }}
+    QPushButton#tab:pressed, QPushButton#nav:pressed, QPushButton#icon:pressed {{ background:{active_control}; }}
+    QPushButton#primary:pressed {{ background:{play_shadow}; }}
+    QPushButton#primary:disabled {{ background:{c['raised']}; color:{c['dim']}; }}
     QPushButton#icon {{ padding:0; }}
     QPushButton#icon[transportToggle="true"][chosen="true"] {{ background:{active_control}; border-color:{c['accent']}; }}
     QPushButton#icon[windowClose="true"]:hover {{ background:{close_hover}; }}
-    QPushButton#round {{ background:{c['accent']}; border:2px solid transparent; padding:0; border-radius:20px; }}
+    QPushButton#round {{ background:{c['accent']}; border:2px solid transparent; padding:0; border-radius:{full_radius(40, 40):g}px; }}
     QPushButton#round:hover, QPushButton#round[keyboardFocus="true"] {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
     QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:{RADIUS_MD}px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
     QComboBox {{ padding-right:25px; combobox-popup:0; {font_style(CONTROL)} }}
     QComboBox::drop-down {{ width:24px; border:0; }}
     QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow {{ width:0; height:0; }}
@@ -235,28 +251,28 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QSpinBox::up-button {{ subcontrol-position:top right; }}
     QSpinBox::down-button {{ subcontrol-position:bottom right; }}
     QFrame#choiceShell {{ background:transparent; border:0; }}
-    QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; color:{c['text']}; outline:0; }}
-    QMenu::item {{ padding:7px 23px 7px 13px; border-radius:{round(15 * text_scale / 100)}px; }}
+    QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:{RADIUS_LG}px; padding:5px; color:{c['text']}; outline:0; }}
+    QMenu::item {{ padding:7px 23px 7px 13px; border-radius:{RADIUS_SM}px; }}
     QMenu::item:selected {{ background:{c['hover']}; color:{c['text']}; }}
     QMenu::item:disabled {{ color:{c['dim']}; }}
     QMenu::separator {{ background:{soft_line}; height:1px; margin:4px 8px; }}
     QWidget#settingsPage, QTabWidget, QTabWidget::pane {{ background:transparent; border:0; }}
-    QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:{round(17 * text_scale / 100)}px; margin:0 3px; padding:8px 12px; {font_style(CONTROL)} }}
+    QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:{full_radius(1000, QFontMetrics(role_font(CONTROL, text_scale)).height()+18):g}px; margin:0 3px; padding:8px 12px; {font_style(CONTROL)} }}
     QTabBar::tab:selected {{ color:{c['accent']}; background:{c['raised']}; border-color:{surface_edge}; }}
     QTabBar::tab:hover {{ background:{c['hover']}; }}
     QTabBar::scroller {{ width:66px; }}
-    QTabBar QToolButton {{ background:{c['panel']}; color:{c['text']}; border:1px solid {soft_line}; border-radius:8px; }}
+    QTabBar QToolButton {{ background:{c['panel']}; color:{c['text']}; border:1px solid {soft_line}; border-radius:{RADIUS_SM}px; }}
     QTabBar QToolButton:hover {{ background:{c['hover']}; }}
     QTabBar QToolButton:disabled {{ color:{c['dim']}; }}
     QCheckBox {{ spacing:9px; }}
-    QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:5px; width:15px; height:15px; }}
+    QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:{RADIUS_XS}px; width:15px; height:15px; }}
     QCheckBox::indicator:checked {{ background:{c['accent']}; border:3px solid {c['panel']}; }}
     QHeaderView {{ background:{c['panel']}; }}
     QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
-    QTableView {{ background:{c['rail']}; alternate-background-color:{blend(c["rail"], c["panel"], .44).name()}; border:1px solid {soft_line}; border-radius:10px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
+    QTableView {{ background:{c['rail']}; alternate-background-color:{blend(c["rail"], c["panel"], .44).name()}; border:1px solid {soft_line}; border-radius:{RADIUS_LG}px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
     QTableView::item {{ padding-left:9px; padding-right:9px; border:0; }}
-    QListWidget {{ border:1px solid {soft_line}; border-radius:10px; outline:0; }}
-    QListWidget::item {{ padding:8px; border-radius:{round(15 * text_scale / 100)}px; }}
+    QListWidget {{ border:1px solid {soft_line}; border-radius:{RADIUS_LG}px; outline:0; }}
+    QListWidget::item {{ padding:8px; border-radius:{RADIUS_SM}px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
     QListWidget::item:selected {{ background:{c['hover']}; }}
     QListWidget#collectionList::item:focus {{ border:1px solid {c['accent']}; }}
@@ -264,10 +280,10 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QScrollBar::handle:vertical {{ background:{c['line']}; border-radius:3px; min-height:32px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
     QSplitter::handle {{ background:transparent; }}
-    QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{c['line']}; }}
-    QSlider::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
-    QSlider::handle:horizontal {{ background:{c['accent']}; width:9px; border-radius:4px; margin:-3px 0; }}
-    QSlider:focus {{ border:1px solid {c['accent']}; border-radius:4px; }}
+    QSlider::groove:horizontal {{ height:4px; border-radius:{full_radius(4, 4):g}px; background:{c['line']}; }}
+    QSlider::sub-page:horizontal {{ background:{c['accent']}; border-radius:{full_radius(4, 4):g}px; }}
+    QSlider::handle:horizontal {{ background:{c['accent']}; width:9px; border-radius:{full_radius(9, 10):g}px; margin:-3px 0; }}
+    QSlider:focus {{ border:1px solid {c['accent']}; border-radius:{RADIUS_XS}px; }}
     QSlider:disabled::handle {{ background:{c['line']}; }}
     QToolTip {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; padding:5px; }}
     """
@@ -374,7 +390,7 @@ class PageFade:
 class GlassPanel(QFrame):
     """Artwork-tinted depth and a soft highlight on custom desktop surfaces."""
 
-    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False, opacity=255):
+    def __init__(self, colors, *, radius=RADIUS_XL, bright=False, vertical=False, floating=False, opacity=255):
         super().__init__()
         self.colors = colors
         self.radius = radius
@@ -424,7 +440,8 @@ class GlassPanel(QFrame):
             surface.setColorAt(position, color)
         painter.setBrush(surface)
         painter.setPen(QPen(blend(base, self.colors["line"], .55), 1))
-        painter.drawRoundedRect(box, self.radius, self.radius)
+        radius = radius_for(box, self.radius)
+        painter.drawRoundedRect(box, radius, radius)
 
 
 # Normal, custom icons use the same 24-unit artwork grid.
@@ -579,9 +596,30 @@ class FittedLabel(QLabel):
         painter.end()
 
 
+def fit_pill(widget):
+    # Updating a stylesheet on every horizontal resize would invalidate the whole layout.
+    radius = int(radius_for(widget.rect()))
+    if getattr(widget, "_radius", None) != radius:
+        widget._radius = radius
+        selector = "QLineEdit" if isinstance(widget, QLineEdit) else "QPushButton#" + widget.objectName()
+        widget.setStyleSheet(f"{selector} {{border-radius:{radius}px;}}")
+
+
+class SearchEdit(QLineEdit):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        fit_pill(self)
+
+
 class FocusButton(QPushButton):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.objectName() in ("primary", "tab"):
+            fit_pill(self)
+
+
     def paintEvent(self, event):
-        if self.objectName() not in ("icon", "round"):
+        if self.objectName() not in ("icon", "round", "primary"):
             super().paintEvent(event)
             return
         painter = QStylePainter(self)
@@ -590,12 +628,11 @@ class FocusButton(QPushButton):
         self.paint_button(painter, options)
 
     def paint_button(self, painter, options):
-        shaped = self.objectName() in ("nav", "tab", "icon", "round")
+        shaped = self.objectName() in ("nav", "tab", "primary", "icon", "round")
         if shaped:
             bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-            radius = min(bounds.width(), bounds.height()) / 2
-            if self.objectName() in ("nav", "tab"):
-                radius = min(radius, 9)
+            role = RADIUS_MD if self.objectName() == "nav" else RADIUS_FULL
+            radius = radius_for(bounds, role)
             path = QPainterPath()
             path.addRoundedRect(bounds, radius, radius)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -609,6 +646,8 @@ class FocusButton(QPushButton):
                 palette = self.palette()
                 edge = palette.color(QPalette.ColorRole.Highlight) if focus else blend(
                     palette.color(QPalette.ColorRole.Button), palette.color(QPalette.ColorRole.ButtonText), .15)
+                if focus and self.objectName() in ("primary", "round"):
+                    edge = palette.color(QPalette.ColorRole.ButtonText)
                 painter.setPen(QPen(edge, 1))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)
@@ -650,7 +689,9 @@ class AlbumCard(FocusButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(QColor(self.colors["hover"]))
         painter.setPen(QPen(QColor(self.colors["accent"]), 1) if focus else Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+        bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        radius = radius_for(bounds, RADIUS_LG)
+        painter.drawRoundedRect(bounds, radius, radius)
 
 
 class NavButton(FocusButton):
@@ -695,7 +736,7 @@ def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
         widget.setIconSize(QSize(17 if style == "nav" else 18, 17 if style == "nav" else 18))
     if style in ("icon", "round"):
         widget.setFixedSize(size, size)
-        widget.setStyleSheet(f"QPushButton#{style} {{border-radius:{size / 2:g}px;}}")
+        fit_pill(widget)
         widget.setToolTip(title)
     widget.setAccessibleName(title)
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -746,7 +787,7 @@ class ChoiceDelegate(QStyledItemDelegate):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(blend(colors.color(QPalette.ColorRole.Base), colors.color(QPalette.ColorRole.Highlight), .18))
-            painter.drawRoundedRect(QRectF(item.rect), 6, 6)
+            painter.drawRoundedRect(QRectF(item.rect), RADIUS_SM, RADIUS_SM)
             painter.restore()
         item.rect.adjust(5, 0, -5, 0)
         item.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
@@ -872,7 +913,7 @@ class WindowChrome(QWidget):
 
     def update_shape(self):
         canvas = self.parentWidget()
-        radius = 0 if self.host.isMaximized() or self.host.isFullScreen() else 16
+        radius = 0 if self.host.isMaximized() or self.host.isFullScreen() else RADIUS_XL
         if canvas.radius != radius:
             canvas.radius = radius
             canvas.update()
@@ -1058,7 +1099,9 @@ class Artwork:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         path = QPainterPath()
-        path.addRoundedRect(QRectF(0, 0, size, size), min(10 * ratio, size / 8), min(10 * ratio, size / 8))
+        bounds = QRectF(0, 0, size, size)
+        radius = radius_for(bounds, ratio * (RADIUS_SM if size / ratio <= 56 else RADIUS_MD))
+        path.addRoundedRect(bounds, radius, radius)
         p.setClipPath(path)
         image = None
         if key:
@@ -1210,6 +1253,8 @@ class ActionGrid(QWidget):
 
     def fit(self, width):
         for columns in range(self.maximum_columns, 0, -1):
+            if self.objectName() == "tabs" and columns == 3:
+                continue  # Four library choices wrap into balanced pairs.
             sizes = [max(control.sizeHint().width() for control in self.controls[index::columns])
                      for index in range(columns)]
             if columns == 1 or sum(sizes) + (columns - 1) * self.grid.spacing() <= width:
@@ -1625,7 +1670,7 @@ class QueueArtwork(QStyledItemDelegate):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(shade)
-            painter.drawRoundedRect(QRectF(rect), 7, 7)
+            painter.drawRoundedRect(QRectF(rect), RADIUS_SM, RADIUS_SM)
         if self.size:
             cover = self.art.get(artwork, title, self.size, painter.device().devicePixelRatioF())
             painter.drawPixmap(rect.x() + 4, rect.center().y() - self.size // 2, cover)
@@ -1985,7 +2030,7 @@ class TrackTable(QTableView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()), 10, 10)
+        clip.addRoundedRect(QRectF(self.rect()), RADIUS_MD, RADIUS_MD)
         self.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         width = self.viewport().width()
         model = self.model()
