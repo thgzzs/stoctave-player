@@ -1,5 +1,8 @@
 name: Published Windows upgrade
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/published-upgrade.yml']
   workflow_dispatch:
   workflow_run:
     workflows: [Publish packages]
@@ -77,6 +80,7 @@ jobs:
               audio.setparams((1, 2, 48000, 0, 'NONE', ''))
               audio.writeframes(bytes(192000))
       - name: Reopen the original profile and Windows credential in the published runtime
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'published'
@@ -99,7 +103,10 @@ jobs:
           try {
             Invoke-PublishedCheck 'Sonora' 'seed'
             Invoke-PublishedCheck 'Stoctave' 'verify'
-            $env:QT_QPA_PLATFORM = 'offscreen'
+            # The portable package ships only the native Windows platform plugin.
+            $env:QT_QPA_PLATFORM = 'windows'
+            $env:SSL_CERT_FILE = "$root\Stoctave\runtime\etc\stoctave-ca.pem"
+            if (!(Test-Path "$env:QT_PLUGIN_PATH\platforms\qwindows.dll")) { throw "Missing Windows Qt platform" }
             foreach ($file in 'test_issue17.py','test_navidrome.py','test_listen_sync.py','test_portable_playlists.py') {
               & "$root\Stoctave\runtime\bin\python.exe" -m unittest discover -s tests -p $file -v
               if ($LASTEXITCODE -ne 0) { throw "Published runtime checks failed for $file" }
