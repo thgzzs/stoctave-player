@@ -24,7 +24,7 @@ jobs:
       - name: Download the public ZIPs and check their hashes
         shell: python
         run: |
-          import hashlib, json, os, shutil, tomllib, wave
+          import hashlib, json, os, shutil, socket, tomllib, wave
           from pathlib import Path
           from urllib.request import urlopen
           from zipfile import ZipFile
@@ -54,6 +54,25 @@ jobs:
                   archive.extractall(root)
               print(filename, digest)
           (root / 'index.sha256').write_text(digest)
+          # Test-only dependency. Never ship this server with the player.
+          binary = root / 'navidrome.zip'
+          url = 'https://github.com/navidrome/navidrome/releases/download/v0.65.0/navidrome_0.65.0_windows_amd64.zip'
+          with urlopen(url, timeout=60) as response, binary.open('wb') as output:
+              shutil.copyfileobj(response, output)
+          with binary.open('rb') as data:
+              assert hashlib.file_digest(data, 'sha256').hexdigest() == 'ab3774892fffa92efaf7866a3b64125b8cac2e84c1cf56ed031e8953cf5af7d8'
+          with ZipFile(binary) as archive:
+              exe, = [name for name in archive.namelist() if Path(name).name.lower() == 'navidrome.exe']
+              (root / 'navidrome.exe').write_bytes(archive.read(exe))
+          with socket.socket() as sock:
+              sock.bind(('127.0.0.1', 0))
+              port = sock.getsockname()[1]
+          (root / 'port.txt').write_text(str(port))
+          (root / 'music').mkdir()
+          (root / 'data').mkdir()
+          (root / 'local.toml').write_text(
+              f'Address = "127.0.0.1"\nPort = {port}\nMusicFolder = "./music"\nDataFolder = "./data"\n'
+              'EnableExternalServices = false\nEnableInsights = false\nEnableDownloads = false\n')
           with wave.open(str(root / 'fixture.wav'), 'wb') as audio:
               audio.setparams((1, 2, 48000, 0, 'NONE', ''))
               audio.writeframes(bytes(192000))
@@ -72,8 +91,19 @@ jobs:
             $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$runtime\lib\gstreamer-1.0"
             $env:GST_PLUGIN_SCANNER_1_0 = "$runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
             $env:GST_REGISTRY_1_0 = "$root\$Action.bin"
-            & "$runtime\bin\python.exe" packaging/verify_profile_upgrade.py $Action "$root\profile" "$root\fixture.wav" --published "$root\index.json"
+            & "$runtime\bin\python.exe" packaging/verify_profile_upgrade.py $Action "$root\profile" "$root\fixture.wav" --published "$root\index.json" --fixture-port $port
             if ($LASTEXITCODE -ne 0) { throw "Published upgrade failed during $Action" }
           }
-          Invoke-PublishedCheck 'Sonora' 'seed'
-          Invoke-PublishedCheck 'Stoctave' 'verify'
+          $port = Get-Content "$root\port.txt"
+          $server = Start-Process -FilePath "$root\navidrome.exe" -ArgumentList '-c','local.toml' -WorkingDirectory $root -PassThru -RedirectStandardOutput "$root\server.log" -RedirectStandardError "$root\server.err"
+          try {
+            Invoke-PublishedCheck 'Sonora' 'seed'
+            Invoke-PublishedCheck 'Stoctave' 'verify'
+            $env:QT_QPA_PLATFORM = 'offscreen'
+            foreach ($file in 'test_issue17.py','test_navidrome.py','test_listen_sync.py','test_portable_playlists.py') {
+              & "$root\Stoctave\runtime\bin\python.exe" -m unittest discover -s tests -p $file -v
+              if ($LASTEXITCODE -ne 0) { throw "Published runtime checks failed for $file" }
+            }
+          } finally {
+            if (!$server.HasExited) { $server.Kill() }
+          }
