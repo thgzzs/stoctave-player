@@ -16,7 +16,10 @@ from uuid import UUID, uuid4
 
 from .identity import APP_AGENT, APP_NAME
 from .navidrome import NoRedirect
-from .online import Rejected, retry_delay, text_field
+from .online import NetworkDisabled, Rejected, retry_delay, text_field
+
+from . import connectivity
+
 
 API = "https://api.listenbrainz.org/1"
 CAPACITY = 500
@@ -28,6 +31,7 @@ class ListenBrainz:
         self.open = opener or build_opener(NoRedirect()).open
 
     def request(self, path, token, canceled, body=None):
+        connectivity.require_network()
         if canceled.is_set():
             raise Rejected("ListenBrainz request canceled.")
         if token is not None and not re.fullmatch(r"[A-Za-z0-9_-]{8,160}", token):
@@ -37,6 +41,7 @@ class ListenBrainz:
             headers["Authorization"] = f"Token {token}"
         request = Request(API + path, data=body, headers=headers)
         try:
+            connectivity.results["ListenBrainz"] = "Check failed or interrupted"
             with self.open(request, timeout=5) as response:
                 payload = response.read(65_537)
         except HTTPError as error:
@@ -54,6 +59,7 @@ class ListenBrainz:
         try:
             if len(payload) > 65_536 or not isinstance(data := json.loads(payload), dict):
                 raise ValueError
+            connectivity.results["ListenBrainz"] = "Reached"
             return data
         except (ValueError, TypeError):
             raise Rejected("ListenBrainz returned an unreadable response.", unconfirmed=body is not None) from None
@@ -159,8 +165,15 @@ def queue_listen(catalog, account, event, track, started_at_ms, *, route="", pla
         if not inserted:
             return False
         db.execute("UPDATE listening_events SET listen_queued=1 WHERE id=?", (event,))
-        db.execute("""DELETE FROM listenbrainz_pending WHERE event IN (
-            SELECT event FROM listenbrainz_pending ORDER BY event DESC LIMIT -1 OFFSET ?)""", (CAPACITY,))
+        if db.execute("SELECT count(*) FROM listenbrainz_pending").fetchone()[0] > CAPACITY:
+            # Never evict an in-flight or uncertain submission. Prefer evicting
+            # an older ordinary listen for this account before another user.
+            victim, = db.execute("""SELECT event FROM listenbrainz_pending
+                WHERE delivery_unconfirmed=0 AND claim=''
+                ORDER BY event=? ASC, (account=? AND route=?) DESC, event LIMIT 1""", (event, account, route)).fetchone()
+            db.execute("DELETE FROM listenbrainz_pending WHERE event=?", (victim,))
+            db.execute("""INSERT INTO settings(key,value) VALUES('discarded_listens','1')
+                ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1""")
         return True
 
 
@@ -211,7 +224,7 @@ def deliver(catalog, account, token, client, canceled, *, route="", clock=lambda
     # A late response may resolve only its own claim, even after manual retry.
     claim = uuid4().hex
     now = clock()
-    if canceled.is_set():
+    if canceled.is_set() or connectivity.offline.is_set():
         return ""
     with closing(catalog.connect()) as db, db:
         row = db.execute("""UPDATE listenbrainz_pending SET delivery_unconfirmed=1, claim=?
@@ -229,14 +242,16 @@ def deliver(catalog, account, token, client, canceled, *, route="", clock=lambda
         entry = wire_entry(payload, started_at_ms, server)
         if not entry:
             raise Rejected("Invalid saved listen.", status=400)
-        if canceled.is_set():
-            catalog.write("UPDATE listenbrainz_pending SET delivery_unconfirmed=0,claim='' WHERE event=? AND claim=?",
-                          identity)
-            return ""
+        if canceled.is_set() or connectivity.offline.is_set():
+            raise NetworkDisabled()
         if server:
             client.scrobble(entry, started_at_ms, canceled)
         else:
             client.submit(token, entry, canceled)
+    except NetworkDisabled:
+        catalog.write("UPDATE listenbrainz_pending SET delivery_unconfirmed=0,claim='' WHERE event=? AND claim=?",
+                      identity)
+        return ""
     except Rejected as error:
         if error.unconfirmed:
             return "unconfirmed"

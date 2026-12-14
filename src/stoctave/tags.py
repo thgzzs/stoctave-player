@@ -104,7 +104,7 @@ def prepare_tags(paths, fields, stopped, progress):
     return edits, errors, stopped()
 
 
-def apply_tags(edits, stopped, progress):
+def apply_tags(edits, stopped, progress, *, attempted=None):
     updated, errors = [], []
     for index, edit in enumerate(edits, 1):
         if stopped():
@@ -146,5 +146,7 @@ def apply_tags(edits, stopped, progress):
                     staged.unlink(missing_ok=True)
                 except OSError as exc:
                     errors.append(f"{edit.location.name}: could not remove temporary file: {exc}")
+        if attempted is not None:
+            attempted.append(edit)
         progress(index, len(edits))
     return updated, errors, stopped()

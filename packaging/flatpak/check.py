@@ -50,3 +50,34 @@ with tempfile.TemporaryDirectory() as directory:
     assert window.position >= 400, "Offline WAV playback did not advance"
     window.quit_player()
     print("Offline import and playback passed")
+
+if len(sys.argv) > 1:
+    from stoctave.server_credentials import password_for
+    from stoctave.library import MusicServer
+    fixtures = Path(sys.argv[1])
+    expected = {"wav", "flac", "ogg", "opus", "m4a", "mp3"}
+    files = [f for f in fixtures.iterdir() if f.suffix[1:] in expected]
+    assert {f.suffix[1:] for f in files} == expected
+    with tempfile.TemporaryDirectory() as directory:
+        sink = Gst.ElementFactory.make("fakesink")
+        sink.set_property("sync", True)
+        window = Window(Catalog(directory), AudioEngine(sink))
+        window.show()
+        assert window.mpris and window.mpris.ready.wait(6), "MPRIS bus name unavailable"
+        print("MPRIS session name acquired")
+        for source in files:
+            window.import_paths([str(source)])
+            deadline = time.monotonic() + 12
+            while window.scan_thread and time.monotonic() < deadline:
+                app.processEvents()
+                time.sleep(.01)
+            key, = window.db.file_track_ids(str(source))
+            window.play_track(key)
+            while window.position < 300 and time.monotonic() < deadline:
+                app.processEvents()
+                time.sleep(.01)
+            assert window.position >= 300, source.suffix
+            print("Offline decoder passed", source.suffix, window.position)
+        assert password_for(MusicServer("fixture", "Fixture", "https://example.invalid", "fixture")) is None
+        print("Absent credential store degrades to session-only sign-in")
+        window.quit_player()

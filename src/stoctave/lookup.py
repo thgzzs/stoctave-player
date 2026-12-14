@@ -229,17 +229,37 @@ def lookup(host, track, album, kind, *, retry=False, identified=None):
             return
         apply(host, tracks, album, release=release, cover=cover)
     else:
-        fields = preview_details(host, track, pick, len(tracks), album is not None)
+        fields = preview_details(host, track, pick, len(tracks), album is not None, release)
         if fields is not None:
             apply(host, tracks, album, fields=fields, release=release, recording=pick.get("recording_id") if album is None else None)
 
 
-def preview_details(host, track, proposed, count, album):
+def preview_details(host, track, proposed, count, album, release):
+    from .matching import evidence
     dialog = QDialog(host)
     dialog.setWindowTitle(host.text("Preview library details"))
-    dialog.resize(530, 250)
-    layout = stack(dialog, margins=15, spacing=8)
+    from PySide6.QtWidgets import QScrollArea, QWidget
+    size = host.screen().availableGeometry()
+    dialog.resize(min(540, size.width()-32), min(520, size.height()-48))
+    outer = stack(dialog, margins=15, spacing=8)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    panel = QWidget()
+    layout = stack(panel, margins=2, spacing=8)
+    scroll.setWidget(panel)
+    outer.addWidget(scroll, 1)
     layout.addWidget(label(host.text("Apply selected fields to {count} library track(s).").format(count=count), "muted"))
+    conflicts = evidence(track, proposed)
+    recording = proposed.get("recording_id") or "Unknown"
+    lines = [f"MusicBrainz · {host.text('Recording')} {recording}", f"{host.text('Release')} {release}",
+             host.text("Catalog only. Writing audio tags is a separate action.")]
+    if conflicts:
+        lines.append(host.text("Conflicting fields") + " — " + ", ".join(conflicts))
+    if host.db.recording_id(track.id) not in ("", recording) or host.db.online_details(track.id)[0] not in ("", release):
+        lines.append(host.text("Applying this match will replace an existing identifier."))
+    context = label("\n".join(lines), "muted")
+    context.setWordWrap(True)
+    layout.addWidget(context)
     boxes = {}
     for _, title, field in FIELDS:
         if album and field not in ("album", "album_artist", "year"):
@@ -247,10 +267,12 @@ def preview_details(host, track, proposed, count, album):
         value = proposed.get(field)
         if not value or value == getattr(track, field):
             continue
-        row = label(f"{host.text(title)}  ·  {getattr(track, field) or '—'}  →  {value}")
+        source = "Recording" if field in ("artist", "title") else "Release"
+        row = label(f"{host.text(title)}  ·  {host.text(source)}  ·  {getattr(track, field) or '—'}  →  {value}")
+        row.setTextFormat(Qt.TextFormat.PlainText)
         row.setWordWrap(True)
         check = QCheckBox(host.text("Apply {field}").format(field=host.text(title)))
-        check.setChecked(True)
+        check.setChecked(not getattr(track, field) and count == 1)
         layout.addWidget(row)
         layout.addWidget(check)
         boxes[field] = check
@@ -259,7 +281,7 @@ def preview_details(host, track, proposed, count, album):
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
+    outer.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return {field: proposed[field] for field, check in boxes.items() if check.isChecked()}
     return None
@@ -293,8 +315,8 @@ def preview_cover(host, data, count):
     return dialog.exec() == QDialog.DialogCode.Accepted
 
 
-def lookup_lyrics(host, client, track):
-    if parse_lyrics(host.db.lyrics_for(track.id)[0]) or (not track.streamed and load_lyrics(track)):
+def lookup_lyrics(host, client, track, *, alternate=False):
+    if not alternate and (parse_lyrics(host.db.lyrics_for(track.id)[0]) or (not track.streamed and load_lyrics(track))):
         host.notify("This track already has local lyrics.")
         return
     results = []
@@ -341,7 +363,8 @@ def lookup_lyrics(host, client, track):
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
-        apply(host, [track], None, lyrics=words)
+        apply(host, [track], None, lyrics=words,
+              lyrics_provider="Music server" if picker_title == "Choose server lyrics" else "LRCLIB")
 
 
 def write_details(host, track):

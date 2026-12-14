@@ -85,3 +85,23 @@ def source_lyrics(path):
     except (OSError, mutagen.MutagenError, ValueError):
         pass
     return []
+
+
+def selected_lyrics(db, track):
+    """Resolve saved words entirely offline. A missing preference falls back locally."""
+    if track.live:
+        return "", [], 0
+    rows = db.query("""SELECT attached_lyrics, lyrics, lyrics_provider, lyrics_shift, lyrics_choice
+                       FROM online_details WHERE track=?""", (track.id,))
+    attached, saved, provider, shift, choice = rows[0] if rows else ("", "", "", 0, "")
+    options = {"attachment": ("Attached file", lambda: parse_lyrics(attached)),
+               "local": ("Embedded or sidecar", lambda: [] if track.streamed else load_lyrics(track)),
+               "saved": (provider or "Saved lyrics", lambda: parse_lyrics(saved))}
+    for source in dict.fromkeys([choice, *options]):
+        if source in options:
+            caption, read = options[source]
+            if lines := read():
+                if shift:
+                    lines = [(max(0, t+shift) if t is not None else None, words) for t, words in lines]
+                return caption, lines, shift
+    return "", [], shift

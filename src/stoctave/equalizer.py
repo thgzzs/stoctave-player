@@ -127,6 +127,9 @@ class EqualizerPopup(QWidget):
             self.bands.append(slider)
             row.addWidget(column, 1)
         content.addWidget(bank, 1)
+        self.headroom = label("", "muted")
+        self.headroom.setWordWrap(True)
+        content.addWidget(self.headroom)
         self.preset.setEnabled(available)
         self.preset.currentIndexChanged.connect(self.apply_preset)
         if not available:
@@ -137,6 +140,10 @@ class EqualizerPopup(QWidget):
 
     def sync(self):
         bands = tuple(self.host.dsp["bands"])
+        peak = max(bands, default=0)
+        self.headroom.setVisible(peak > 0 and self.host.dsp.get("preamp", 0) > -peak)
+        self.headroom.setText(self.host.text("Boosts may clip. Try a preamp of {gain} dB or lower in Audio.").format(
+            gain=-min(20, peak + 3)))
         preset = next((name for name, levels in PRESETS.items() if levels == bands), "Custom")
         with QSignalBlocker(self.preset):
             self.preset.setCurrentIndex(self.preset.findData(preset))

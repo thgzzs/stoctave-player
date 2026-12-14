@@ -1,0 +1,305 @@
+"""End-to-end queue, privacy and recovery checks runnable in the portable runtime."""
+from contextlib import closing
+from io import BytesIO
+from itertools import product
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+import wave
+
+from PySide6.QtWidgets import QApplication
+from stoctave import connectivity, playback
+from stoctave.app import Window
+from stoctave.library import Catalog, MusicServer, scan
+from stoctave.listenbrainz import CAPACITY, ListenBrainz, deliver, queue_listen
+from stoctave.navidrome import Subsonic, UnsupportedBrowse
+from stoctave.online import LookupError, OnlineClient
+from stoctave.playback import AudioEngine, Gst, PlayQueue
+from stoctave.queue_model import BACK_LIMIT
+from stoctave.radio import stream_candidates
+from stoctave.updates import published_releases
+
+PROFILE = MusicServer("test", "Private host", "https://private.invalid", "private-account")
+
+
+class OrderTests(unittest.TestCase):
+    def test_every_sequence_through_shuffle_and_json(self):
+        for keys in product(range(1, 5), repeat=4):
+            q = PlayQueue()
+            q.start([9, *keys])
+            q.shuffle(True)
+            self.assertCountEqual(q.upcoming, keys)
+            q = PlayQueue(json.loads(json.dumps(q.dump())))
+            q.shuffle(False)
+            self.assertEqual(q.upcoming, list(keys))
+
+    def test_refill_and_preload_share_one_permutation(self):
+        q = PlayQueue()
+        q.start([1, 2, 1, 3])
+        q.repeat = 1
+        with patch("stoctave.queue_model.random.shuffle", side_effect=lambda items: items.reverse()) as shuffle:
+            q.shuffle(True)
+            self.assertEqual([q.advance() for _ in range(3)], [3, 1, 2])
+            for _ in range(4):
+                self.assertEqual(q.peek(), q.peek())
+                self.assertEqual([q.advance() for _ in range(4)], [3, 1, 2, 1])
+            self.assertEqual(shuffle.call_count, 5)
+            q.repeat = 2
+            self.assertEqual(q.advance(), 1)
+            self.assertIsNone(q.advance(automatic=False))
+            q.start([7])
+            q.repeat = 1
+            for _ in range(10000):
+                q.advance()
+            self.assertEqual(len(q.previous), BACK_LIMIT)
+            self.assertEqual(q.back(), 7)
+            self.assertEqual(len(q.dump()["previous"]), BACK_LIMIT - 1)
+
+    def test_insert_edit_remove_and_back(self):
+        q = PlayQueue({"current": 1, "upcoming": [2, 3, 2], "previous": list(range(10000))})
+        self.assertEqual(len(q.previous), BACK_LIMIT)
+        q.insert(0, [4, 4], priority=True)
+        with patch("stoctave.queue_model.random.shuffle", side_effect=lambda items: items.reverse()):
+            q.shuffle(True)
+            q.remove({2})
+            q.insert(0, [5], priority=True)
+            q.reorder([3], 5)
+            q = PlayQueue(q.dump())
+            q.shuffle(False)
+        self.assertEqual(q.upcoming, [5, 4, 4, 2, 3])
+        self.assertEqual(q.advance(), 5)
+        self.assertEqual(q.back(), 1)
+        self.assertEqual(q.advance(), 5)
+
+
+class PlayerChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        Gst.init(None)
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(connectivity.set_offline, False)
+        self.root = Path(temp.name)
+        self.db = Catalog(self.root / "profile")
+        self.db.save_music_server(PROFILE)
+        self.remote, = self.db.server_tracks(PROFILE, [
+            {"id": "x", "title": "Test", "artist": "Sample", "duration": 70}])
+
+    def locals(self):
+        paths = []
+        for index in range(4):
+            paths.append(self.root / f"{index}.wav")
+            with wave.open(str(paths[-1]), "wb") as f:
+                f.setparams((1, 2, 44100, 0, "NONE", ""))
+                f.writeframes(bytes(44100 * 8))
+        scan(self.db, paths, playback, lambda *_: None, lambda: False)
+        return [self.db.file_track_ids(str(path))[0] for path in paths]
+
+    def window(self):
+        sink = Gst.ElementFactory.make("fakesink")
+        sink.set_property("sync", True)
+        w = Window(self.db, AudioEngine(sink))
+        w.show()
+        self.app.processEvents()
+        return w
+
+    def test_window_shuffle_restore_and_play_next_offline(self):
+        a, b, c, d = self.locals()
+        self.db.configure("preferences", {"offline": True, "waveform": False})
+        with patch("socket.create_connection", side_effect=AssertionError) as network:
+            w = self.window()
+            try:
+                w.play_collection([a, b, c, b])
+                w.enqueue([d], next_up=True)
+                w.shuffle_button.click()
+                self.assertTrue(w.queue.shuffled)
+                self.assertEqual(w.queue.peek(), d)
+                w.enqueue([self.remote.id])
+                w.remove_queue([2])
+                w.undo_queue()
+                w.save_state()
+            finally:
+                w.quit_player()
+            w = self.window()
+            try:
+                self.assertFalse(w.is_playing)
+                w.shuffle_button.click()
+                self.assertEqual(w.queue.upcoming, [d, b, c, b, self.remote.id])
+                w.next()
+                self.assertEqual(w.current.id, d)
+                w.previous()
+                self.assertEqual(w.current.id, a)
+                w.play_track(self.remote.id)
+                self.assertFalse(w.is_playing)
+                self.assertEqual(w.failed_server_key, self.remote.id)
+                w.next()
+                self.assertTrue(w.is_playing)
+                self.assertEqual(w.current.id, d)
+                network.assert_not_called()
+            finally:
+                w.quit_player()
+
+    def test_navigation_bound_is_persisted_independently(self):
+        key = self.locals()[0]
+        w = self.window()
+        try:
+            w.queue.start([key])
+            w.queue.repeat = 1
+            for _ in range(10000):
+                w.queue.advance()
+            w.queue_dirty = True
+            w.save_state()
+            self.assertEqual(self.db.setting("session")["previous"], [key] * BACK_LIMIT)
+            self.assertEqual(self.db.query("SELECT count(*) FROM listening_events"), [(0,)])
+        finally:
+            w.quit_player()
+
+    def test_offline_blocks_all_clients_and_preserves_outbox(self):
+        from stoctave.audius import Audius
+        net, stop = Mock(), Event()
+        connectivity.set_offline(True)
+        actions = [lambda: ListenBrainz(net).validate("longtoken", stop),
+                   lambda: published_releases(stop, net),
+                   lambda: Subsonic(PROFILE, "secret", net).probe(stop),
+                   lambda: OnlineClient(net).request("MusicBrainz", PROFILE.url, stop),
+                   lambda: Audius.resolve("sample", net),
+                   lambda: stream_candidates("https://radio.invalid/file.m3u", net)]
+        for action in actions:
+            with self.assertRaisesRegex(ValueError, "Offline mode"):
+                action()
+        event = self.db.mark_played(self.remote.id)
+        self.assertTrue(queue_listen(self.db, "first", event, self.remote, 1700000000001))
+        self.assertFalse(deliver(self.db, "first", "longtoken", ListenBrainz(net), stop))
+        net.assert_not_called()
+        self.assertEqual(self.db.query("SELECT started_at_ms,claim FROM listenbrainz_pending"), [(1700000000001, "")])
+
+        connectivity.set_offline(False)
+
+        def pause(*args):
+            connectivity.set_offline(True)
+            connectivity.require_network()
+
+        client = Mock()
+        client.submit.side_effect = pause
+        self.assertFalse(deliver(self.db, "first", "longtoken", client, stop))
+        client.submit.assert_called_once()
+        self.assertEqual(self.db.query("SELECT delivery_unconfirmed,claim FROM listenbrainz_pending"), [(0, "")])
+
+    def test_separate_reachability_and_redaction(self):
+        def response():
+            return BytesIO(b'{"subsonic-response":{"status":"ok"}}')
+        provider = OnlineClient(Mock(side_effect=OSError("private detail")))
+        client = Subsonic(PROFILE, "private token", Mock(side_effect=[
+            response(), BytesIO(b'{"subsonic-response":{"status":"failed","error":{"code":0,"message":"unsupported"}}}'),
+            response(), OSError("private path")]))
+        stop = Event()
+        with self.assertRaises(LookupError):
+            provider.request("MusicBrainz", PROFILE.url, stop)
+        client.probe(stop)
+        with self.assertRaises(UnsupportedBrowse):
+            client.browse(stop, "Genres")
+        client.request("getPlaylists", stop)
+        self.assertEqual(client.capabilities, {"getGenres": "Unavailable", "getPlaylists": "Supported"})
+        with self.assertRaises(LookupError):
+            client.request("ping", stop)
+        provider.open_url = Mock(return_value=BytesIO(b"{}"))
+        provider.request("Audius", PROFILE.url, stop)
+        report = connectivity.report([client])
+        self.assertNotIn("private", report.lower())
+        self.assertIn("Audius — Reached", report)
+        self.assertIn("Request failed", report)
+
+    def test_full_queue_protects_uncertain_and_isolates_accounts(self):
+        with closing(self.db.connect()) as db, db:
+            for event in range(1, CAPACITY + 1):
+                db.execute("INSERT INTO listening_events(id,track,played_at) VALUES(?,?,?)", (event, self.remote.id, event))
+                db.execute("""INSERT INTO listenbrainz_pending(event,account,payload,delivery_unconfirmed,started_at_ms)
+                    VALUES(?,?,'{}',?,?)""", (event, "a" if event < 100 else "b", int(event == 1), 1700000000000+event))
+        event = self.db.mark_played(self.remote.id)
+        queue_listen(self.db, "b", event, self.remote, 1800000000000)
+        db = Catalog(self.db.directory)
+        self.assertEqual(db.query("SELECT count(*) FROM listenbrainz_pending"), [(500,)])
+        self.assertEqual(db.query("SELECT event FROM listenbrainz_pending WHERE event IN (1,2,100,501) ORDER BY event"),
+                         [(1,), (2,), (501,)])
+        db.write("UPDATE listenbrainz_pending SET delivery_unconfirmed=1")
+        another = db.mark_played(self.remote.id)
+        queue_listen(db, "a", another, self.remote, 1800000000001)
+        self.assertFalse(deliver(db, "a", "longtoken", Mock(), Event()))
+        self.assertEqual(db.setting("discarded_listens"), 2)
+        self.assertEqual(db.query("SELECT count(*),max(event) FROM listenbrainz_pending"), [(500, 501)])
+        self.assertEqual(db.query("SELECT count(*) FROM listening_events"), [(502,)])
+
+    def test_local_picks_and_confirmed_versions(self):
+        from stoctave.matching import local_picks, recording_candidates, evidence
+        recording = "12169e15-ee17-4e29-98d9-099fd7a629e7"
+        with patch("socket.create_connection", side_effect=AssertionError):
+            self.assertFalse(any(tracks for _, tracks in local_picks(self.db)))
+            a, b, c, d = self.locals()
+            self.db.write("UPDATE tracks SET favorite=1,album='Original',artist='Sample' WHERE server_id=''")
+            self.db.write("UPDATE tracks SET missing=1 WHERE id=?", (d,))
+            self.assertEqual(len(local_picks(self.db)[1][1]), 1)
+            self.db.mark_played(a)
+            shelves = local_picks(self.db)
+            self.assertFalse(shelves[1][1])
+            self.assertEqual({row[0] for row in shelves[0][1]}, {b, c})
+            self.assertFalse(any(row[0] == d for _, rows in shelves for row in rows))
+            self.db.apply_online_details([self.remote], recording=recording)
+            matches = lambda: recording_candidates(self.db, recording, "Sample", "Test")
+            self.assertEqual(matches(), ([self.remote.id], True))
+            self.db.apply_online_details([self.db.track(b)], recording=recording)
+            self.assertEqual(matches(), ([b], True))
+            self.db.apply_online_details([self.db.track(c)], recording=recording)
+            self.assertEqual(matches(), ([b, c], True))
+            for name in ("Studio", "Live", "Remastered", "Compilation"):
+                conflicts = evidence(self.db.track(b), dict(album=name, duration=8000, artist="Sample"))
+                self.assertEqual(conflicts, ["album", "duration"])
+
+    def test_lyric_choice_and_timing_without_network(self):
+        from stoctave.lyrics import selected_lyrics
+        from stoctave.online import lyric_choices
+        key = self.remote.id
+        self.db.attach_lyrics(key, "[00:01.210] Local")
+        self.db.apply_online_details([self.remote], lyrics="[00:01] Server", lyrics_provider="Music server")
+        self.db.choose_lyrics(key, "saved", -250)
+        with patch("socket.create_connection", side_effect=AssertionError):
+            self.assertEqual(selected_lyrics(Catalog(self.db.directory), self.remote),
+                             ("Music server", [(750, "Server")], -250))
+            self.db.choose_lyrics(key, "attachment", 90)
+            self.assertEqual(selected_lyrics(self.db, self.remote)[1], [(1300, "Local")])
+            self.assertEqual(lyric_choices([], self.remote), [])
+            self.assertEqual(lyric_choices([{"instrumental": True}], self.remote)[0][1], "Instrumental")
+
+    def test_radio_expiry_and_manual_skip(self):
+        from stoctave.sources import RadioTimer
+        timer = RadioTimer(1)
+        timer.expired(0, True)
+        timer.expired(1, True)
+        timer.expired(2, False)
+        timer.expired(12, True)
+        self.assertEqual(timer.remaining, 59)
+        a, b, *_ = self.locals()
+        station = self.db.station("https://radio.invalid/live", "Live", saved=True)
+        self.db.configure("preferences", {"radio_minutes": 1, "waveform": False})
+        w = self.window()
+        try:
+            with patch.object(w, "start_radio"):
+                w.play_track(station)
+                w.enqueue([a, b])
+                w.engine.wanted = Gst.State.PLAYING
+                w.radio_timer.remaining = .1
+                from time import monotonic
+                w.radio_timer.last = monotonic()-.5
+                w.poll_audio()
+                self.assertEqual(w.current.id, a)
+                w.play_track(station)
+                w.next()
+                self.assertEqual(w.current.id, b)
+                self.assertFalse(self.db.query("SELECT * FROM listenbrainz_pending"))
+        finally:
+            w.quit_player()

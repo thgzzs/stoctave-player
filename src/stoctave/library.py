@@ -415,7 +415,9 @@ class Catalog:
                                          "listen_queued": "INTEGER NOT NULL DEFAULT 0"},
                     "listenbrainz_pending": {"delivery_unconfirmed": "INTEGER NOT NULL DEFAULT 0",
                                              "route": "TEXT NOT NULL DEFAULT ''", "claim": "TEXT NOT NULL DEFAULT ''"},
-                    "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''"},
+                    "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''",
+                                       "lyrics_provider": "TEXT NOT NULL DEFAULT ''", "lyrics_choice": "TEXT NOT NULL DEFAULT ''",
+                                       "lyrics_shift": "INTEGER NOT NULL DEFAULT 0"},
                     "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
                 }.items():
@@ -444,6 +446,7 @@ class Catalog:
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_known_hash_size ON tracks(size) WHERE content_hash<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS track_server_cover ON tracks(server_id,remote_cover) WHERE server_id<>''")
+                db.execute("CREATE INDEX IF NOT EXISTS by_recording ON online_details(recording_id) WHERE recording_id<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_cue ON tracks(cue_path,number) WHERE cue_path<>''")
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -609,8 +612,15 @@ class Catalog:
         return next(iter(self.query("SELECT attached_lyrics,lyrics FROM online_details WHERE track=?", (key,))), ("", ""))
 
     def attach_lyrics(self, key, words):
-        self.write("""INSERT INTO online_details(track,attached_lyrics) VALUES(?,?)
-            ON CONFLICT(track) DO UPDATE SET attached_lyrics=excluded.attached_lyrics""", (key, words))
+        self.write("""INSERT INTO online_details(track,attached_lyrics,lyrics_choice) VALUES(?,?,'attachment')
+            ON CONFLICT(track) DO UPDATE SET attached_lyrics=excluded.attached_lyrics,lyrics_choice='attachment'""", (key, words))
+
+    def choose_lyrics(self, key, source, shift):
+        if source not in ("", "attachment", "local", "saved") or not -60000 <= shift <= 60000:
+            raise ValueError("Invalid lyrics preference.")
+        self.write("""INSERT INTO online_details(track,lyrics_choice,lyrics_shift) VALUES(?,?,?)
+            ON CONFLICT(track) DO UPDATE SET lyrics_choice=excluded.lyrics_choice,
+            lyrics_shift=excluded.lyrics_shift""", (key, source, shift))
 
     def recording_id(self, key):
         row = self.query("SELECT recording_id FROM online_details WHERE track=?", (key,))
@@ -643,7 +653,7 @@ class Catalog:
             db.set_progress_handler(lambda: int(canceled.is_set()), 1000)
             if recording := self.recording_id(track.id):
                 rows = db.execute(f"""SELECT {TRACK_COLUMNS} FROM online_details d
-                    JOIN tracks t ON t.id=d.track WHERE d.recording_id=? AND t.server_id='' AND t.missing=0
+                    JOIN tracks t ON t.id=d.track WHERE d.recording_id=? AND d.recording_id<>'' AND t.server_id='' AND t.missing=0
                     ORDER BY t.id""", (recording,))
                 if matches := available(rows):
                     return matches
@@ -668,7 +678,7 @@ class Catalog:
             db.execute("""DELETE FROM musicbrainz_misses WHERE query IN
                 (SELECT query FROM musicbrainz_misses ORDER BY expires DESC, query LIMIT -1 OFFSET 512)""")
 
-    def apply_online_details(self, tracks, *, fields=None, release=None, recording=None, lyrics=None, cover=None):
+    def apply_online_details(self, tracks, *, fields=None, release=None, recording=None, lyrics=None, cover=None, lyrics_provider=None):
         fields = fields or {}
         allowed = {"title", "artist", "album", "album_artist", "year"}
         if fields.keys() - allowed or any(not isinstance(value, str) or not value.strip() or len(value) > 250
@@ -692,6 +702,9 @@ class Catalog:
                         ON CONFLICT(track) DO UPDATE SET release_id=coalesce(?,online_details.release_id),
                         recording_id=coalesce(?,online_details.recording_id),lyrics=coalesce(?,online_details.lyrics)""",
                         (track.id, release, recording, lyrics, release, recording, lyrics))
+                if lyrics is not None and lyrics_provider:
+                    db.execute("UPDATE online_details SET lyrics_provider=?,lyrics_choice='saved' WHERE track=?",
+                               (lyrics_provider, track.id))
 
     def file_track_ids(self, path):
         if Path(path).suffix.casefold() == ".cue":

@@ -22,14 +22,14 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
-from . import playback, scan_trace
+from . import connectivity, playback, scan_trace, sources
 from .folders import MusicFolders
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
 from .identity import APP_NAME, PROFILE_ID
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, path_range, read_playlist, scan
 from .loudness import analyze, fallback_gain
-from .lyrics import load_lyrics, parse_lyrics, read_lyrics_file
+from .lyrics import selected_lyrics, read_lyrics_file
 from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
 from .responsive import AdaptiveRow, FocusStage, PageBody
@@ -123,6 +123,7 @@ class Window(QMainWindow):
         stored = catalog.session_settings()
         self.state = stored.get("session", {})
         self.settings = stored.get("preferences", {})
+        connectivity.set_offline(self.settings.get("offline", False))
         self.pins = stored.get("pins", [])
         self.dsp = DEFAULT_DSP | self.settings.get("dsp", {})
         self.queue = PlayQueue(self.state)
@@ -134,6 +135,7 @@ class Window(QMainWindow):
         self.waveforms = WaveformLoader(self, self.db.directory)
         self.waveforms.updated.connect(self.update_waveform)
         self.is_playing = False
+        self.radio_timer = sources.RadioTimer()
         self.radio_pending = None
         self.radio_urls = []
         self.release_history = ()
@@ -664,6 +666,8 @@ class Window(QMainWindow):
             self.heading(layout, "Recently added albums")
             self.album_cards(layout, covers)
         self.hero(layout, track, bool(played))
+        layout.addWidget(button(self.text("From your library"), self.show_local, style="flat"),
+                         0, Qt.AlignmentFlag.AlignLeft)
         popular = played
         tracks = played or self.db.tracks(view="Favorites", sort="added", limit=1)
         if tracks:
@@ -677,6 +681,10 @@ class Window(QMainWindow):
             reader = lambda offset, limit, count=False, ids=False: self.db.tracks(sort="added", offset=offset, limit=limit, count=count, ids=ids)
         self.track_table(layout, reader, limit=4)
         layout.addStretch(1)
+
+    def show_local(self):
+        from .discovery_extras_ui import show_local
+        show_local(self)
 
     def library_tabs(self, current):
         tabs = QFrame()
@@ -1306,10 +1314,45 @@ class Window(QMainWindow):
         return action
 
     def track_lyrics(self, track):
-        if track.live:
-            return []
-        attached, online = self.db.lyrics_for(track.id)
-        return parse_lyrics(attached) or (load_lyrics(track) if not track.streamed else []) or parse_lyrics(online)
+        return selected_lyrics(self.db, track)[1]
+
+    def lyric_options(self, track):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.text("Lyrics source and timing"))
+        layout = stack(dialog, margins=14, spacing=8)
+        choice = ChoiceBox()
+        attached, saved = self.db.lyrics_for(track.id)
+        rows = self.db.query("SELECT lyrics_choice,lyrics_shift,lyrics_provider FROM online_details WHERE track=?",
+                             (track.id,))
+        source, shift, provider = rows[0] if rows else ("", 0, "")
+        choice.addItem(self.text("Automatic"), "")
+        if attached:
+            choice.addItem(self.text("Attached file"), "attachment")
+        if not track.streamed:
+            choice.addItem(self.text("Embedded or sidecar"), "local")
+        if saved:
+            choice.addItem(self.text(provider or "Saved lyrics"), "saved")
+        choice.setCurrentIndex(max(0, choice.findData(source)))
+        layout.addWidget(choice)
+        field = NumberField()
+        field.setRange(-60000, 60000)
+        field.setSingleStep(100)
+        field.setSuffix(" ms")
+        field.setValue(shift)
+        layout.addWidget(label(self.text("Positive values show lines later."), "muted"))
+        layout.addWidget(field)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        actions.accepted.connect(dialog.accept)
+        actions.rejected.connect(dialog.reject)
+        layout.addWidget(actions)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.db.choose_lyrics(track.id, choice.currentData(), field.value())
+            if self.current and self.current.id == track.id:
+                self.lyrics = self.track_lyrics(self.current)
+                self.update_inspector()
+                if self.selection == ("Track", track.id):
+                    self.render()
+        dialog.deleteLater()
 
     def attach_lyrics(self, track):
         path, _ = QFileDialog.getOpenFileName(self, self.text("Attach lyrics file…"), "", "Lyrics (*.lrc *.txt)")
@@ -2078,14 +2121,18 @@ class Window(QMainWindow):
     def lyrics_panel(self):
         self.inspect_layout.addWidget(label(self.text("Lyrics"), "section"))
         if self.current and not self.current.live:
-            self.inspect_layout.addWidget(button(self.text("Attach lyrics file…"),
-                                                 lambda: self.attach_lyrics(self.current), style="flat"))
+            from .lookup import lookup_lyrics
+            from .online import online_client
+            track = self.current
+            actions = [button(self.text("Attach lyrics file…"), lambda: self.attach_lyrics(track), style="flat"),
+                       button(self.text("Find lyrics…"),
+                              lambda: lookup_lyrics(self, online_client(self), track, alternate=True), style="flat")]
+            if self.lyrics:
+                source, _, shift = selected_lyrics(self.db, track)
+                actions.append(button(f"{self.text(source)} · {shift:+} ms",
+                                      lambda: self.lyric_options(track), style="flat"))
+            self.inspect_layout.addWidget(ActionGrid(actions, columns=2))
         if not self.lyrics:
-            if self.current and not self.current.live:
-                from .lookup import lookup
-
-                self.inspect_layout.addWidget(button(self.text("Find lyrics…"),
-                    lambda track=self.current: lookup(self, track, None, "lyrics"), style="flat"))
             hint = label(self.text("Lyrics appear here when a track has embedded lyrics, or a matching .lrc or .txt file."), "muted")
             hint.setWordWrap(True)
             self.inspect_layout.addWidget(hint)
@@ -2115,7 +2162,7 @@ class Window(QMainWindow):
             self.queue.start(ids, offset)
             first = self.db.track(ids[offset]) if skip_unavailable_head else None
             if skip_unavailable_head and (not first or first.missing):
-                self.queue.upcoming.insert(0, ids[offset])
+                self.queue.insert(0, [ids[offset]])
                 self.queue.current = self.current.id if self.current else None
                 if not self.advance_queue(automatic=False):
                     self.queue_edited()
@@ -2135,7 +2182,7 @@ class Window(QMainWindow):
         self.server_pending = self.server_connect_by = None
         self.failed_server_key = None
         self.stream_cap = 0
-        if track and track.server_id:
+        if sources.kind(track) in ("server", "audius", "jamendo"):
             self.engine.stop()
             self.queue.current = key
             self.prepared_key = None
@@ -2153,7 +2200,7 @@ class Window(QMainWindow):
             self.refresh_mode()
             self.save_state()
             return
-        if track and track.live:
+        if sources.kind(track) == "radio":
             self.engine.stop()
             self.queue.current = key
             self.prepared_key = None
@@ -2162,11 +2209,12 @@ class Window(QMainWindow):
             self.is_playing = playing
             self.counted = True
             self.lyrics = self.levels = ()
+            self.radio_timer = sources.RadioTimer(self.settings.get("radio_minutes", 0))
             self.radio_retries = self.radio_index = 0
             self.radio_rechecked = self.radio_probe = False
             self.radio_tried.clear()
             self.radio_discovery_id, alternate = self.db.station_links(key)
-            self.radio_urls = list(dict.fromkeys(url for url in (track.path, alternate) if url.startswith(("https://", "http://"))))
+            self.radio_urls = sources.station_addresses(track, alternate)
             self.notify("")
             if playing:
                 self.start_radio()
@@ -2175,11 +2223,7 @@ class Window(QMainWindow):
             self.refresh_mode()
             self.save_state()
             return
-        try:
-            available = track and not track.missing and Path(track.path).is_file()
-        except OSError:
-            available = False
-        if not available:
+        if not sources.available(track):
             if local_source is not None:
                 self.failed_server_key = key
                 self.notify("No matching local copy is available.")
@@ -2202,9 +2246,7 @@ class Window(QMainWindow):
         self.counted = bool(offset)
         self.levels = ()
         self.notify("")
-        upcoming = self.next_available_track()
-        if upcoming and (upcoming.streamed or upcoming.cue_path or track.cue_path):
-            upcoming = None
+        upcoming = sources.preload(track, self.next_available_track())
         self.prepared_key = upcoming.id if upcoming else None
         gain = self.track_gain(track)
         continued = (after_eos and previous and track.cue_path and previous.cue_path == track.cue_path
@@ -2235,7 +2277,7 @@ class Window(QMainWindow):
             return track
         if automatic and self.queue.repeat == 2:
             return None
-        keys = self.queue.upcoming or self.queue.cycle
+        keys = self.queue.candidates()
         for start in range(1, len(keys), QUEUE_PAGE_SIZE):
             batch = keys[start:start + QUEUE_PAGE_SIZE]
             tracks = self.db.track_map(batch)
@@ -2245,9 +2287,7 @@ class Window(QMainWindow):
         return None
 
     def prepare_following(self):
-        upcoming = self.next_available_track()
-        if upcoming and (upcoming.streamed or upcoming.cue_path or (self.current and (self.current.streamed or self.current.cue_path))):
-            upcoming = None
+        upcoming = sources.preload(self.current, self.next_available_track())
         if self.engine.set_following(upcoming.path if upcoming else None, gain=self.track_gain(upcoming)):
             self.prepared_key = upcoming.id if upcoming else None
 
@@ -2257,7 +2297,7 @@ class Window(QMainWindow):
         return 0.0
 
     def check_updates_background(self):
-        if not self.settings.get("auto_update", False) or self.closing or self.update_pending is not None:
+        if connectivity.offline.is_set() or not self.settings.get("auto_update", False) or self.closing or self.update_pending is not None:
             return
         now = time.time()
         if now - self.update_last_check < 86_400:
@@ -2361,11 +2401,11 @@ class Window(QMainWindow):
                     if self.queue.peek() == key:
                         self.queue.advance()
                     else:
-                        if key in self.queue.upcoming:
-                            self.queue.upcoming.remove(key)
-                        if self.queue.current is not None:
-                            self.queue.previous.append(self.queue.current)
-                        self.queue.current = key
+                        keys = self.queue.candidates()
+                        if key in keys:
+                            self.queue.take(keys.index(key))
+                        else:
+                            self.queue.start_track(key)
                     self.queue_dirty = True
                     self.current = track
                     self.counted = False
@@ -2391,6 +2431,13 @@ class Window(QMainWindow):
                 self.update_transport()
                 self.save_state()
                 break
+        if live and self.current and self.current.live:
+            ready = (self.is_playing and self.radio_retry_at is None and self.radio_start_by is None
+                     and not self.engine.buffering and self.engine.wanted == playback.Gst.State.PLAYING)
+            if self.radio_timer.expired(now, ready):
+                if not self.advance_queue(automatic=False):
+                    self.toggle_play()
+                self.notify("Radio timer finished.")
         if self.current and not self.current.live:
             current_position = self.engine.position()
             if self.engine.wanted != playback.Gst.State.NULL and (
@@ -2561,7 +2608,11 @@ class Window(QMainWindow):
                 self.notify("")
                 self.update_transport()
             else:
+                timer = self.radio_timer
                 self.open_track(self.current.id)
+                if timer.remaining:
+                    timer.last = None
+                    self.radio_timer = timer
             return
         if self.server_pending is not None:
             self.server_pending = None
@@ -2590,9 +2641,9 @@ class Window(QMainWindow):
             self.seek(0)
         elif self.current:
             self.queue_dirty = True
-            occurrence = self.queue.current
+            had_previous = bool(self.queue.previous)
             key = self.queue.back()
-            if key == occurrence:
+            if not had_previous:
                 self.seek(0)
             else:
                 self.open_track(key)
@@ -2610,9 +2661,9 @@ class Window(QMainWindow):
             self.queue_selection = ()
             self.open_track(track.id, after_eos=automatic)
         else:
-            if not self.queue.upcoming:
-                self.queue.upcoming = self.queue.cycle.copy()
-            self.jump_queue(self.queue.upcoming.index(track.id), after_eos=automatic)
+            self.queue.take(self.queue.candidates().index(track.id))
+            self.queue_selection = ()
+            self.open_track(track.id, after_eos=automatic)
         return True
 
     def toggle_shuffle(self):
@@ -2627,12 +2678,7 @@ class Window(QMainWindow):
         ids = [key for key in ids if key > 0]
         if not ids:
             return
-        if next_up:
-            self.queue.upcoming[0:0] = ids
-        else:
-            self.queue.upcoming.extend(ids)
-        if self.current is None:
-            self.queue.cycle = self.queue.upcoming.copy()
+        self.queue.insert(0 if next_up else len(self.queue.upcoming), ids, priority=next_up)
         self.queue_edited()
 
     def queue_edited(self, selection=(), *, focus=False, can_undo=False):
@@ -2649,45 +2695,27 @@ class Window(QMainWindow):
         self.save_state()
 
     def move_queue(self, rows, delta):
-        upcoming = self.queue.upcoming
-        selected = {row for row in rows if 0 <= row < len(upcoming)}
-        original = selected.copy()
-        for row in sorted(selected, reverse=delta > 0):
-            target = row + delta
-            if 0 <= target < len(upcoming) and target not in selected:
-                upcoming[row], upcoming[target] = upcoming[target], upcoming[row]
-                selected.remove(row)
-                selected.add(target)
-        if selected != original:
-            self.queue_edited(sorted(selected), focus=True)
+        if selection := self.queue.move(rows, delta):
+            self.queue_edited(selection, focus=True)
 
     def reorder_queue(self, rows, before):
-        current = self.queue.upcoming
-        selected = sorted({row for row in rows if 0 <= row < len(current)})
-        if selected:
-            slots = set(selected)
-            remaining = [key for row, key in enumerate(current) if row not in slots]
-            before = min(len(current), max(0, before))
-            before -= sum(row < before for row in selected)
-            remaining[before:before] = [current[row] for row in selected]
-            self.queue.upcoming = remaining
-            self.queue_edited(list(range(before, before + len(selected))), focus=True)
+        if selection := self.queue.reorder(rows, before):
+            self.queue_edited(selection, focus=True)
 
     def insert_in_queue(self, ids, before):
         ids = [key for key in ids if key > 0]
         if ids:
-            self.queue.upcoming[before:before] = ids
-            if self.current is None:
-                self.queue.cycle = self.queue.upcoming.copy()
+            self.queue.insert(before, ids)
             self.queue_edited(list(range(before, before + len(ids))), focus=True)
 
     def remove_queue(self, rows):
         upcoming = self.queue.upcoming
         removed = {row for row in rows if 0 <= row < len(upcoming)}
         if removed:
-            remaining = [key for row, key in enumerate(upcoming) if row not in removed]
-            self.queue_undo = (tuple(upcoming), tuple(remaining), self.queue.current, sorted(removed))
-            self.queue.upcoming = remaining
+            snapshot = self.queue.snapshot()
+            self.queue.remove(removed)
+            remaining = self.queue.upcoming
+            self.queue_undo = (snapshot, tuple(remaining), self.queue.current, sorted(removed))
             self.queue_edited([min(min(removed), len(remaining) - 1)] if remaining else [], focus=True, can_undo=True)
 
     def clear_queue(self):
@@ -2701,7 +2729,7 @@ class Window(QMainWindow):
         if self.can_undo_queue():
             previous, _, _, selected = self.queue_undo
             self.queue_undo = None
-            self.queue.upcoming = list(previous)
+            self.queue.restore(previous)
             self.queue_edited(selected, focus=True)
 
     def save_queue_as_playlist(self):
@@ -2715,10 +2743,8 @@ class Window(QMainWindow):
             if not track or track.missing:
                 self.notify(self.text("The selected track is unavailable. Check its music location."))
                 return
-            key = self.queue.upcoming.pop(index)
+            key = self.queue.take(index)
             self.queue_selection = ()
-            if self.queue.current is not None:
-                self.queue.previous.append(self.queue.current)
             self.open_track(key, after_eos=after_eos)
 
     def toggle_favorite(self, key):
@@ -2970,6 +2996,9 @@ class Window(QMainWindow):
             self.play_track(track.id)
 
     def start_server_track(self, track, offset):
+        if connectivity.offline.is_set():
+            self.server_failed(connectivity.OFFLINE)
+            return
         if not self.engine.supports("souphttpsrc"):
             self.server_failed("Music servers require the GStreamer HTTP plug-in.")
             return
@@ -3009,23 +3038,18 @@ class Window(QMainWindow):
         self.server_pending = result, track, None, offset
 
         def resolve():
-            try:
-                result.put((resolver(), ""))
-            except (OSError, ValueError) as error:
-                result.put(("", str(error)))
+            result.put(sources.resolve(resolver))
 
         Thread(target=resolve, name="Stoctave online stream", daemon=True).start()
 
     def open_server_stream(self, track, profile, password, offset):
-        from threading import Event
         from .server_browser import connection_for
 
         client = connection_for(self, profile, password)
         kbps = self.stream_cap
 
         def prepare():
-            client.probe(Event())
-            return client.stream(track.remote_id, kbps)
+            return sources.server_stream(client, track, kbps)
 
         self.server_connect_by = time.monotonic() + 14
         self.resolve_server_stream(track, offset, prepare)
@@ -3080,9 +3104,12 @@ class Window(QMainWindow):
             self.play_track(key)
 
     def start_radio(self):
-        from urllib.parse import urlsplit
-
-        from .radio import PLAYLIST_SUFFIXES
+        if connectivity.offline.is_set():
+            self.radio_retry_at = self.radio_start_by = None
+            self.is_playing = False
+            self.notify(connectivity.OFFLINE)
+            self.update_transport()
+            return
 
         self.radio_retry_at = None
         self.radio_start_by = time.monotonic() + 14
@@ -3094,16 +3121,13 @@ class Window(QMainWindow):
                 self.radio_failed("This station needs a stream address. Edit it from the station menu.", True)
             return
         url = self.radio_urls[self.radio_index]
-        if urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES) or self.radio_probe:
+        if sources.needs_inspection(url, self.radio_probe):
             self.resolve_radio(url)
         else:
             self.play_radio_url(url)
 
     def resolve_radio(self, url="", *, refresh=False):
-        from threading import Event
-
         from .online import online_client
-        from .radio import station_url, stream_candidates
 
         client = online_client(self) if refresh else None
 
@@ -3118,11 +3142,7 @@ class Window(QMainWindow):
 
         def resolve():
             try:
-                if refresh:
-                    url_value = station_url(client.station_stream(directory_id, Event()))
-                else:
-                    url_value = url
-                remaining = [address for address in stream_candidates(url_value, inspect=inspect) if address not in tried]
+                remaining = sources.station_choices(client, directory_id, url, inspect, tried)
                 result.put((remaining, "No alternative stream is available for this station."))
             except (OSError, ValueError) as error:
                 reason = str(error) if isinstance(error, ValueError) else "The station server could not be reached."
@@ -3691,6 +3711,7 @@ class Window(QMainWindow):
         self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
         self.position = self.saved_position
         self.settings = self.db.setting("preferences", {})
+        connectivity.set_offline(self.settings.get("offline", False))
         self.album_grid = self.settings.get("album_grid", True)
         self.pins = self.db.setting("pins", [])
         self.dsp = DEFAULT_DSP | self.settings.get("dsp", {})
@@ -4100,8 +4121,13 @@ class Window(QMainWindow):
             self.prepare_following()
             self.notify(f"{saved:,} measured  ·  {cached:,} cached  ·  {len(errors):,} skipped"
                         + ("  ·  canceled" if canceled else ""))
-            if errors:
-                self.notice_label.setToolTip("\n".join(errors[:100]))
+            if errors or canceled:
+                report = [*(f"Updated — {path}" for path in updated), *(f"Error — {error}" for error in errors),
+                          *(f"Untouched — {edit.location}" for edit in untouched)]
+                dialog = QMessageBox(QMessageBox.Icon.Information, self.text("Audio tags"), summary,
+                                     QMessageBox.StandardButton.Ok, self)
+                dialog.setDetailedText("\n".join(report))
+                dialog.exec()
         self.run_library_job(lambda stopped, progress: analyze(self.db, tracks, album, stopped, progress),
                              "Analyzing ReplayGain…", finish)
 
@@ -4186,12 +4212,16 @@ class Window(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.run_library_job(lambda stopped, progress: apply_tags(edits, stopped, progress),
-                                 "Saving audio tags…", self.tags_saved)
+            def save(stopped, progress):
+                attempted = []
+                result = apply_tags(edits, stopped, progress, attempted=attempted)
+                return *result, edits[len(attempted):]
+
+            self.run_library_job(save, "Saving audio tags…", self.tags_saved)
 
     def tags_saved(self, result):
-        updated, errors, canceled = result
-        summary = f"{len(updated):,} files updated  ·  {len(errors):,} skipped" + ("  ·  canceled" if canceled else "")
+        updated, errors, canceled, untouched = result
+        summary = f"{len(updated):,} files updated  ·  {len(errors):,} errors  ·  {len(untouched):,} untouched" + ("  ·  canceled" if canceled else "")
 
         def show_result():
             self.reload_current()
@@ -4259,6 +4289,27 @@ class Window(QMainWindow):
         self.display_stack.removeWidget(page)
         page.deleteLater()
 
+    def set_offline(self, enabled):
+        if enabled == connectivity.offline.is_set():
+            return
+        connectivity.set_offline(enabled)
+        self.settings["offline"] = enabled
+        if enabled:
+            self.update_pending = self.radio_pending = self.server_pending = None
+            self.radio_retry_at = self.radio_start_by = self.server_connect_by = None
+            if self.current and self.current.streamed:
+                self.engine.stop()
+                self.is_playing = False
+                self.failed_server_key = self.current.id
+                self.update_transport()
+                self.update_inspector()
+            self.notify(connectivity.OFFLINE)
+        else:
+            self.notify("Networking enabled. Resume streaming when ready.")
+        if self.listenbrainz:
+            self.listenbrainz.silence()
+            self.listenbrainz.schedule()
+
     def apply_preferences(self, updates, dsp, device):
         position = self.position
         previous_device = self.settings.get("device", self.engine.device) or ""
@@ -4289,6 +4340,7 @@ class Window(QMainWindow):
         auto_update_changed = updates.get("auto_update", False) and not self.settings.get("auto_update", False)
         self.dsp = dsp
         self.settings.update(updates, dsp=dsp, device=device)
+        self.set_offline(self.settings.get("offline", False))
         self.notify(self.notice)
         if auto_update_changed:
             self.update_timer.start(30 * 60_000)

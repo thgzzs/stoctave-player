@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QInputDialog, QLineEdit, QListWi
 
 from .listenbrainz import (ElapsedListen, ListenBrainz, MAX_FAILURES, Rejected, backoff, cooling, deliver,
                            metadata_text, profile_route, queue_listen, submission_metadata)
+from .connectivity import offline
 from .lookup import InlineLookup, fetch
 from .settings import SettingCheck
 from .ui import ActionGrid, ChoiceBox, button, label, stack
@@ -83,7 +84,7 @@ class ListenSync(QObject):
 
     def wake(self):
         self.generation += 1
-        if not self.routes:
+        if not self.routes or offline.is_set():
             self.timer.stop()
             return
         self.timer.start()
@@ -157,7 +158,7 @@ class ListenSync(QObject):
             Thread(target=store, name="Stoctave listen queue", daemon=True).start()
 
     def flush(self):
-        if not self.routes or self.upload.pending is not None or self.dispatch_lock.locked():
+        if offline.is_set() or not self.routes or self.upload.pending is not None or self.dispatch_lock.locked():
             return
         catalog = self.host.db
         routes = self.routes.copy()
@@ -314,7 +315,9 @@ class ListenSync(QObject):
 
         live.toggled.connect(toggle)
         layout.addWidget(live)
-        layout.addWidget(label(host.text("Pending listens"), "section"))
+        counts = label("", "muted")
+        counts.setWordWrap(True)
+        layout.addWidget(counts)
         pending = QListWidget()
         pending.setMinimumHeight(96)
         pending.setAccessibleName(host.text("Pending listens"))
@@ -324,6 +327,7 @@ class ListenSync(QObject):
             question = host.text("Clear pending uploads for all accounts on this device? Local listening history stays in place.")
             if QMessageBox.question(dialog, "ListenBrainz", question) == QMessageBox.StandardButton.Yes:
                 host.db.write("DELETE FROM listenbrainz_pending")
+                host.db.configure("discarded_listens", 0)
                 refresh()
 
         def selected():
@@ -338,7 +342,16 @@ class ListenSync(QObject):
                     and (unconfirmed or attempts >= MAX_FAILURES))
 
         def update_selection():
-            retry_button.setEnabled(bool(can_retry(selected())))
+            retry_button.setEnabled(bool(can_retry(selected())) and not offline.is_set())
+            remove_button.setEnabled(bool(selected()) and not self.dispatch_lock.locked())
+
+        def remove():
+            entry = selected()
+            if entry and QMessageBox.question(dialog, host.text("Remove listen"),
+                    host.text("Remove this upload and keep local history?")) == QMessageBox.StandardButton.Yes:
+                host.db.write("""DELETE FROM listenbrainz_pending WHERE event=? AND route=? AND account=?
+                    AND attempts=? AND delivery_unconfirmed=? AND claim=?""", entry)
+                refresh()
 
         def retry():
             entry = selected()
@@ -366,6 +379,16 @@ class ListenSync(QObject):
             pause.setEnabled(bool(self.account))
             rows = host.db.query("""SELECT event,route,account,payload,attempts,delivery_unconfirmed,claim
                                    FROM listenbrainz_pending ORDER BY event DESC""")
+            from .listenbrainz import CAPACITY
+            uncertain = sum(row[5] for row in rows)
+            failed = sum(row[4] >= MAX_FAILURES and not row[5] for row in rows)
+            summary = host.text("{used}/{limit} uploads · {pending} pending · {failed} failed · {held} unconfirmed").format(
+                used=len(rows), limit=CAPACITY, pending=len(rows)-failed-uncertain, failed=failed, held=uncertain)
+            if discarded := host.db.setting("discarded_listens", 0):
+                summary += " · " + host.text("{count} discarded at capacity").format(count=discarded)
+            if offline.is_set():
+                summary += " · " + host.text("Paused offline")
+            counts.setText(summary)
             if rows == last_rows:
                 update_selection()
                 return
@@ -395,8 +418,9 @@ class ListenSync(QObject):
             update_selection()
 
         retry_button = button(host.text("Retry selected listen…"), retry, style="flat")
+        remove_button = button(host.text("Remove listen"), remove, style="flat")
         pending.currentItemChanged.connect(update_selection)
-        layout.addWidget(ActionGrid([retry_button, button(host.text("Clear pending uploads…"), clear, style="flat"),
+        layout.addWidget(ActionGrid([retry_button, remove_button, button(host.text("Clear pending uploads…"), clear, style="flat"),
                                      button(host.text("Close"), dialog.accept, style="flat")]))
         refresh()
         update = QTimer(dialog, interval=2500)

@@ -204,6 +204,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Portable listening history checks failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_portable_playlists.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable mixed playlist round trip failed" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_issue17.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable queue and privacy checks failed" }
           Remove-Item Env:STOCTAVE_TEST_HTTP
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_updates_discovery.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable update and discovery checks failed" }

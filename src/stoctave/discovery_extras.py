@@ -5,6 +5,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID
 
 from .listenbrainz import ListenBrainz
+from .matching import recording_candidates
 from .online import LookupError, text_field
 
 
@@ -72,15 +73,8 @@ def recommendations(identity, catalog, canceled, service=None):
             continue
         artist = text_field(item.get("creator"))
         recording = reference(item.get("identifier"), "musicbrainz.org", "recording")
-        matching = catalog.query("""SELECT t.id FROM online_details d JOIN tracks t ON t.id=d.track
-            WHERE d.recording_id=? AND t.missing=0 ORDER BY t.server_id<>'',t.id LIMIT 1""", (recording,)) if recording else []
-        local_id = matching[0][0] if matching else None
-        if local_id is None and artist:
-            search = '"' + title.replace('"', " ") + '"'
-            tracks = catalog.tracks(search=search, limit=24)
-            candidates = [track for track in tracks if not track.missing and track.title.casefold() == title.casefold()
-                          and track.artist.casefold() == artist.casefold()]
-            if candidates:
-                local_id = min(candidates, key=lambda track: (bool(track.server_id), track.id)).id
-        rows.append((title, artist, recording, local_id))
+        candidates, confirmed = recording_candidates(catalog, recording, artist, title)
+        # Only a unique confirmed identity is actionable without choosing a version.
+        match = candidates[0] if confirmed and len(candidates) == 1 else tuple(candidates) or None
+        rows.append((title, artist, recording, match))
     return rows

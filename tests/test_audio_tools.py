@@ -34,6 +34,36 @@ class AudioToolsTests(unittest.TestCase):
             metadata["comment"] = ["Unrelated metadata preserved"]
             metadata.save()
 
+    def test_interrupted_batch_rechecks_each_file_without_altering_audio(self):
+        third = self.root / "third.flac"
+        shutil.copyfile(self.first, third)
+        paths = [self.first, self.second, third]
+
+        def pcm():
+            return [subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path),
+                    "-f", "s32le", "-"]) for path in paths]
+
+        original = pcm()
+        edits, errors, _ = prepare_tags(paths, validate_tags({"artist": "Saved"}), lambda: False, lambda *_: None)
+        self.assertFalse(errors)
+        attempted = []
+        updated, errors, canceled = apply_tags(edits, lambda: len(attempted) == 1,
+                                               lambda *_: None, attempted=attempted)
+        self.assertEqual((updated, errors, canceled), ([str(self.first)], [], True))
+        self.assertEqual(attempted, edits[:1])
+        self.assertFalse(FLAC(third).get("artist"))
+        changed = FLAC(self.second)
+        changed["artist"] = ["Other edit"]
+        changed.save()
+        updated, errors, canceled = apply_tags(edits[1:], lambda: False, lambda *_: None)
+        self.assertEqual(updated, [str(third)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn(self.second.name, errors[0])
+        self.assertFalse(canceled)
+        self.assertEqual(FLAC(self.second)["artist"], ["Other edit"])
+        self.assertFalse(list(self.root.glob(".stoctave-tags-*")))
+        self.assertEqual(original, pcm())
+
     def test_tag_preview_atomic_write_and_late_conflict(self):
         selected = validate_tags({"artist": "One; Two", "date": "2026"})
         paths = [str(self.first), str(self.second)]

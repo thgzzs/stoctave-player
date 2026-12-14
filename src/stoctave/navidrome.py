@@ -13,7 +13,10 @@ from ssl import SSLCertVerificationError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .online import LookupError, APP_AGENT, Rejected, retry_delay
+from .online import LookupError, APP_AGENT, NetworkDisabled, Rejected, retry_delay
+
+from . import connectivity
+
 
 SERVER_PAGE = 40
 BITRATES = (0, 96, 128, 192, 256, 320)
@@ -83,6 +86,8 @@ class Subsonic:
         self.extensions = {}
         self.artist_index_mode = False
         self.unavailable_views = set()
+        self.capabilities = {}
+        self.last_result = "Not checked"
 
     def url(self, endpoint, *, api=None, **fields):
         params = dict(v=api or self.version, c="Stoctave", f="json", **fields)
@@ -106,12 +111,31 @@ class Subsonic:
             fields["time"] = started_at_ms
         try:
             self.request("scrobble", canceled, form=True, **fields)
-        except Rejected:
+        except (Rejected, NetworkDisabled):
             raise
         except LookupError:
             raise Rejected("Music server did not confirm the listen.", unconfirmed=True) from None
 
     def request(self, endpoint, canceled, *, cover=False, form=False, **fields):
+        connectivity.require_network()
+        try:
+            reply = self._request(endpoint, canceled, cover=cover, form=form, **fields)
+        except LookupError as error:
+            status = getattr(error, "status", 0)
+            if isinstance(error, UnsupportedBrowse) or status in (404, 405, 501):
+                self.capabilities[endpoint] = "Unavailable"
+                self.last_result = "Reached · action unsupported"
+            elif status in (401, 403) or "sign-in" in str(error):
+                self.last_result = "Reached · sign in or check permissions"
+            else:
+                self.last_result = "Request failed · check server and retry"
+            raise
+        if endpoint in connectivity.OPERATIONS:
+            self.capabilities[endpoint] = "Supported"
+        self.last_result = "Reached" if endpoint == "getOpenSubsonicExtensions" else "Reached · signed in"
+        return reply
+
+    def _request(self, endpoint, canceled, *, cover=False, form=False, **fields):
         deadline = monotonic() + (5 if endpoint == "scrobble" else 12)
         candidates = list(API_VERSIONS[API_VERSIONS.index(self.version):])
         for position, api in enumerate(candidates):
@@ -148,7 +172,7 @@ class Subsonic:
             if code == 70:
                 raise LookupError("This item is no longer available on the music server.")
             message = remote_text(failure, "message", size=200).casefold() if isinstance(failure, dict) else ""
-            if endpoint in ("getAlbumList2", "getGenres") and code == 0 and any(
+            if endpoint in connectivity.OPERATIONS and code == 0 and any(
                     note in message for note in ("not implemented", "not supported", "unsupported", "unknown method")):
                 raise UnsupportedBrowse("This view is unavailable on this music server.")
             raise LookupError("The music server could not complete the request.")
@@ -234,6 +258,7 @@ class Subsonic:
             request = Request(url, headers={"User-Agent": APP_AGENT})
         try:
             open_url = self.opener or build_opener(NoRedirect()).open
+            connectivity.require_network()
             with open_url(request, timeout=min(6, remaining)) as response:
                 data = bytearray()
                 while not canceled.is_set():
@@ -254,7 +279,7 @@ class Subsonic:
                                unconfirmed=status == 408 or status >= 500 and status not in (501, 503)) from None
             if status in (401, 403):
                 raise LookupError("The music server rejected the sign-in.") from None
-            if endpoint in ("getAlbumList2", "getGenres") and status in (404, 405, 501):
+            if endpoint in connectivity.OPERATIONS and status in (404, 405, 501):
                 raise UnsupportedBrowse("This view is unavailable on this music server.") from None
             if 300 <= status < 400:
                 raise LookupError("Use the music server’s final address. The server redirected this request.") from None

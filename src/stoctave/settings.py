@@ -357,6 +357,17 @@ class SettingsPage(QWidget):
         content = self.tab("Library")
         self.section(content, "Music locations and backup")
         content.addWidget(button(self.t("Library and backup"), self.host.library_settings, style="flat"))
+        from .connectivity import diagnostics
+        self.section(content, "Network and privacy")
+        self.offline = self.check("Offline mode", self.original.get("offline", False))
+        content.addWidget(self.offline)
+        hint = label(self.t("Pause streams, lookups, updates and uploads. Your library and pending listens stay on this device."), "muted")
+        hint.setWordWrap(True)
+        content.addWidget(hint)
+        content.addWidget(button(self.t("Connection checks"), lambda: diagnostics(self.host, self), style="flat"))
+        self.radio_minutes = self.spin(0, 720, self.original.get("radio_minutes", 0), self.t(" min"))
+        self.radio_minutes.setSpecialValueText(self.t("Until skipped"))
+        self.row(self.form(content), "Radio timer for new stations", self.radio_minutes)
         self.section(content, "Online metadata")
         self.metadata_miss_days = self.spin(0, 90, self.original.get("metadata_miss_days", 30), self.t(" days"))
         self.metadata_miss_days.setSpecialValueText(self.t("Off"))
@@ -546,6 +557,7 @@ class SettingsPage(QWidget):
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
                        waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
                        buffer_ms=self.buffer.value(), shortcuts=overrides, queue_covers=self.queue_covers.isChecked(),
+                       radio_minutes=self.radio_minutes.value(), offline=self.offline.isChecked(),
                        auto_update=self.auto_update.isChecked(), metadata_miss_days=self.metadata_miss_days.value())
         if error := self.host.apply_preferences(updates, dsp, self.device.currentData()):
             self.show_error(error)

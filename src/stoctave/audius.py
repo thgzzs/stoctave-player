@@ -15,6 +15,9 @@ PROFILE = MusicServer(AUDIUS_ID, "Audius", "https://api.audius.co/v1", "")
 TRACK_ID = re.compile(r"[A-Za-z0-9]{1,32}")
 
 
+from . import connectivity
+
+
 def media_url(url):
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.port not in (None, 443):
@@ -26,6 +29,7 @@ class MediaRedirect(HTTPRedirectHandler):
     max_redirections = 4
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        connectivity.require_network()
         return super().redirect_request(req, fp, code, msg, headers, media_url(newurl))
 
 
@@ -69,6 +73,7 @@ class Audius:
         request = Request(f"{PROFILE.url}/tracks/{key}/stream",
                           headers={"User-Agent": APP_AGENT, "Range": "bytes=0-0"})
         try:
+            connectivity.require_network()
             with (open_url or build_opener(MediaRedirect()).open)(request, timeout=7) as response:
                 kind = response.headers.get_content_type()
                 if not kind.startswith("audio/") and kind != "application/octet-stream":

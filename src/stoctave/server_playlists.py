@@ -11,8 +11,11 @@ MAX_TRACKS = 1000
 def check_support(client, canceled, *, writing=False):
     client.probe(canceled, extensions=writing and not client.extensions)
     if client.server_type != "navidrome":
+        client.capabilities.update(getPlaylists="Unavailable", createPlaylist="Unavailable")
         raise LookupError("Playlist transfer is currently verified for Navidrome.")
     if writing and 1 not in client.extensions.get("formPost", ()):
+        if client.extensions:
+            client.capabilities["createPlaylist"] = "Unavailable"
         raise LookupError("This Navidrome server does not advertise form POST for playlist creation.")
 
 

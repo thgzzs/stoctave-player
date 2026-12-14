@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import random
 import sys
 import threading
 from pathlib import Path
@@ -13,6 +12,9 @@ gi.require_version("Gst", "1.0")
 gi.require_version("GstAudio", "1.0")
 gi.require_version("GstPbutils", "1.0")
 from gi.repository import Gio, GLib, Gst, GstAudio, GstPbutils
+
+
+from .queue_model import PlayQueue
 
 
 AUDIO_QUEUE_MS = 30
@@ -167,6 +169,9 @@ class AudioEngine:
         return self.load_network(uri, live=True)
 
     def load_network(self, uri, *, live=False, offset=0):
+        from .connectivity import offline
+        if offline.is_set():
+            return False
         self.stop()
         self.live = live
         self.remote = not live
@@ -450,7 +455,13 @@ class AudioEngine:
             items = [Gst.ElementFactory.make("audioconvert")]
             if splitter:
                 items.append(splitter)
+            # Attenuate before EQ. Lowering an already clipped integer
+            # sample after the equalizer cannot restore its waveform.
             for kind, element in filters.items():
+                if kind == "volume" and preamp < 0 and "equalizer-10bands" in filters:
+                    continue
+                if kind == "equalizer-10bands" and preamp < 0:
+                    items.append(filters["volume"])
                 if kind == "equalizer-10bands":
                     # Flat EQ passes audio through. Double precision avoids truncating
                     # high-resolution PCM while negotiating the equalizer's input format.
@@ -530,72 +541,3 @@ class AudioEngine:
         return " · ".join(str(fields.get_value(key)) + suffix for key, suffix in (
             ("format", ""), ("rate", " Hz"), ("channels", " ch"),
         ) if fields.has_field(key))
-
-
-class PlayQueue:
-    def __init__(self, state=None):
-        state = state or {}
-        self.current = state.get("current")
-        self.upcoming = list(state.get("upcoming", []))
-        self.previous = list(state.get("previous", []))
-        self.cycle = list(state.get("cycle", []))
-        self.shuffled = bool(state.get("shuffle"))
-        self.repeat = state.get("repeat", 0)
-
-    def dump(self):
-        return dict(current=self.current, upcoming=self.upcoming, previous=self.previous,
-                    cycle=self.cycle, shuffle=self.shuffled, repeat=self.repeat)
-
-    def start(self, collection, index=0):
-        self.cycle = list(collection)
-        self.current = self.cycle[index]
-        self.previous = self.cycle[:index]
-        self.upcoming = self.cycle[index + 1:]
-        if self.shuffled:
-            self.upcoming = self.cycle[:index] + self.upcoming
-            random.shuffle(self.upcoming)
-            self.previous = []
-
-    def start_track(self, key):
-        if self.current is not None and self.current != key:
-            self.previous.append(self.current)
-        self.current = key
-        if key > 0:
-            self.cycle = [key, *(queued for queued in self.upcoming if queued > 0)]
-
-    def peek(self, *, automatic=True):
-        if self.repeat == 2 and automatic:
-            return self.current
-        if self.upcoming:
-            return self.upcoming[0]
-        if self.repeat == 1 and self.cycle:
-            return self.cycle[0]
-        return None
-
-    def advance(self, *, automatic=True):
-        target = self.peek(automatic=automatic)
-        if target is None:
-            return None
-        if self.repeat == 2 and automatic:
-            return self.current
-        if not self.upcoming:
-            self.upcoming = self.cycle.copy()
-        if self.current is not None:
-            self.previous.append(self.current)
-        self.current = self.upcoming.pop(0)
-        return self.current
-
-    def back(self):
-        if self.previous:
-            if self.current is not None and self.current > 0:
-                self.upcoming.insert(0, self.current)
-            self.current = self.previous.pop()
-        return self.current
-
-    def shuffle(self, enabled):
-        self.shuffled = enabled
-        if enabled:
-            random.shuffle(self.upcoming)
-        else:
-            order = {key: index for index, key in enumerate(self.cycle)}
-            self.upcoming.sort(key=lambda key: order.get(key, len(order)))

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget, QListWidgetIte
 
 from .discovery_extras import bookmark, created_for, recommendations
 from .lookup import choose, fetch
+from .matching import local_picks
 from .online import LookupError
 from .ui import ActionGrid, WheelScroll, button, label, stack
 
@@ -25,7 +26,8 @@ class LinksPage(QWidget):
         self.listing.itemActivated.connect(self.open)
         WheelScroll(self.listing, host.motion_enabled)
         layout.addWidget(self.listing, 1)
-        layout.addWidget(ActionGrid([button(host.text("Save link…"), self.add, style="primary"),
+        layout.addWidget(ActionGrid([button(host.text("From your library"), lambda: show_local(host), style="primary"),
+                                      button(host.text("Save link…"), self.add, style="primary"),
                                       button(host.text("Open in browser"), self.open, style="flat"),
                                       button(host.text("Remove link"), self.remove, style="flat"),
                                       button(host.text("ListenBrainz recommendations…"), lambda: show_recommendations(host),
@@ -78,6 +80,24 @@ class LinksPage(QWidget):
             self.refresh_local()
 
 
+def show_local(host):
+    shelves = fetch(host, "Library", lambda stop: local_picks(host.db), message="Finding music in your library…")
+    if shelves is None:
+        return
+    rows = [(section, key, title, artist) for section, tracks in shelves for key, title, artist in tracks]
+    if not rows:
+        host.notify("Add local music to see recommendations.")
+        return
+    selected = choose(host, "From your library", [
+        f"{host.text(section)} · {title} · {artist}" for section, _, title, artist in rows])
+    if selected is not None:
+        section, key, title, artist = rows[selected]
+        if section == "Unplayed albums":
+            host.navigate("Album", (title, artist))
+        else:
+            host.play_track(key)
+
+
 def show_recommendations(host):
     account, accepted = QInputDialog.getText(host, host.text("ListenBrainz recommendations"),
                                             host.text("ListenBrainz username for public playlists"))
@@ -109,22 +129,33 @@ def show_recommendations(host):
     listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     WheelScroll(listing, host.motion_enabled)
     for song, artist, _, key in rows:
-        source = host.text("Library match" if key else "External link")
+        source = host.text("Review versions" if isinstance(key, tuple) else "Library match" if key else "External link")
         listing.addItem(" · ".join(part for part in (song, artist, source) if part))
     layout.addWidget(listing, 1)
+
+    def selected_key(row):
+        key = rows[row][3]
+        if not isinstance(key, tuple):
+            return key
+        versions = [track for k in key if (track := host.db.track(k)) and not track.missing]
+        index = choose(host, "Review versions", [
+            " · ".join(v for v in (t.title, t.artist, t.album, t.year, t.server_name or host.text("Local file"),
+                                   f"{t.duration/1000:.1f} s") if v) for t in versions])
+        return versions[index].id if index is not None else None
 
     def open_selected(*_):
         row = listing.currentRow()
         if row >= 0:
             _, _, recording, key = rows[row]
             if key:
-                host.play_track(key)
+                if selected := selected_key(row):
+                    host.play_track(selected)
             else:
                 link = f"https://musicbrainz.org/recording/{recording}" if recording else f"https://listenbrainz.org/playlist/{identity}"
                 QDesktopServices.openUrl(QUrl(link))
 
     def queue_selected():
-        if (row := listing.currentRow()) >= 0 and (key := rows[row][3]):
+        if (row := listing.currentRow()) >= 0 and (key := selected_key(row)):
             host.enqueue([key])
 
     open_action = button("", open_selected, style="primary")
@@ -132,7 +163,8 @@ def show_recommendations(host):
 
     def selection(row):
         local = row >= 0 and rows[row][3] is not None
-        open_action.setText(host.text("Play library match" if local else "Open in browser"))
+        review = local and isinstance(rows[row][3], tuple)
+        open_action.setText(host.text("Review versions" if review else "Play library match" if local else "Open in browser"))
         enqueue.setEnabled(local)
 
     listing.currentRowChanged.connect(selection)

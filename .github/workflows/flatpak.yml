@@ -15,7 +15,7 @@ jobs:
       - name: Install Flatpak build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder ffmpeg dbus-x11
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
       - name: Build and install in the disposable runner
         run: |
@@ -32,6 +32,15 @@ jobs:
             flatpak run --user --unshare=network --env=QT_QPA_PLATFORM=offscreen --command=python3 \
               io.github.thgzzs.Stoctave - < packaging/flatpak/check.py
           done
+      - name: Decode a read-only library and verify MPRIS registration
+        run: |
+          fixtures="$HOME/stoctave-fixtures"
+          mkdir -p "$fixtures"
+          for format in wav flac ogg opus m4a mp3; do
+            ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=2 "$fixtures/track.$format"
+          done
+          dbus-run-session -- flatpak run --user --unshare=network --filesystem="$fixtures:ro" \
+            --env=QT_QPA_PLATFORM=offscreen --command=python3 io.github.thgzzs.Stoctave - "$fixtures" < packaging/flatpak/check.py
       - uses: actions/upload-artifact@v4
         with:
           name: Stoctave-Flatpak-pilot

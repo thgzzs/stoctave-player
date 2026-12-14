@@ -30,8 +30,12 @@ def station_url(value):
 PLAYLIST_SUFFIXES = (".pls", ".m3u", ".m3u8")
 
 
+from . import connectivity
+
+
 class StationRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        connectivity.require_network()
         return super().redirect_request(req, fp, code, msg, headers, station_url(newurl))
 
 
@@ -44,6 +48,7 @@ def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
     method = "HEAD" if probe_only else "GET"
     request = Request(url, headers={"User-Agent": "Stoctave music player"}, method=method)
     try:
+        connectivity.require_network()
         with opener(request, timeout=5) as reply:
             resolved = station_url(reply.geturl())
             content = reply.headers.get_content_type()

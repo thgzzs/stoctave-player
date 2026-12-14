@@ -20,6 +20,9 @@ from zipfile import BadZipFile, ZipFile
 from .identity import APP_AGENT, RELEASE_INDEX, REPOSITORY
 from .online import LookupError
 
+from . import connectivity
+
+
 RELEASES = REPOSITORY + "/releases"
 INDEX = RELEASE_INDEX
 FORMER_RELEASES = "https://github.com/thgzzs/sonora/releases"
@@ -70,6 +73,7 @@ def github_url(url):
 
 class ReleaseRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        connectivity.require_network()
         if not github_url(newurl):
             raise LookupError("GitHub redirected the update to an unexpected address.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -80,6 +84,7 @@ def download(url, stopped, limit, *, output=None, open_url=None):
         raise LookupError("Update canceled.")
     if not github_url(url):
         raise LookupError("The update address is invalid.")
+    connectivity.require_network()
     request = Request(url, headers={"User-Agent": APP_AGENT,
                                     "Accept": "application/vnd.github+json" if url == INDEX else "*/*"})
     open_url = open_url or build_opener(ReleaseRedirect()).open
@@ -87,10 +92,12 @@ def download(url, stopped, limit, *, output=None, open_url=None):
     digest = hashlib.sha256()
     chunks = bytearray()
     try:
+        connectivity.results["GitHub"] = "Check failed or interrupted"
         with open_url(request, timeout=10) as reply:
             while not stopped.is_set():
                 block = reply.read(min(65536, limit + 1 - amount))
                 if not block:
+                    connectivity.results["GitHub"] = "Reached"
                     return digest.hexdigest() if output else bytes(chunks)
                 amount += len(block)
                 if amount > limit:
@@ -283,6 +290,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.11.0", "Shuffle preserves duplicate occurrences and Play next. Offline mode pauses streams and sharing. "
+            "Review pending listens, browse local recommendations and adjust lyric timing per track."),
     Release("0.10.0", "Optional server listening history and per-server streaming quality. Choose one destination "
                      "per server for this session. Unconfirmed listens wait for review."),
     Release("0.9.0", "The library, track details and Discover adapt to pane width and text size. "

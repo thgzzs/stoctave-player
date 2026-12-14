@@ -13,6 +13,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 from .identity import APP_AGENT
+from . import connectivity
 
 RADIO_BROWSER = "https://all.api.radio-browser.info"
 RADIO_FALLBACK = "https://de1.api.radio-browser.info"
@@ -20,9 +21,12 @@ INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio 
             "AcoustID": 1.0}
 HOSTS = {"musicbrainz.org", "coverartarchive.org", "lrclib.net", "archive.org", "de1.api.radio-browser.info", "all.api.radio-browser.info", "api.audius.co"}
 
-
 class LookupError(ValueError):
     pass
+
+
+class NetworkDisabled(LookupError):
+    """The network policy blocked this request before transmission."""
 
 
 class Rejected(LookupError):
@@ -35,6 +39,7 @@ class Rejected(LookupError):
 
 class ProviderRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        connectivity.require_network()
         if req.data is not None:
             raise LookupError("The provider redirected a private request.")
         target = urlsplit(newurl)
@@ -94,6 +99,7 @@ class OnlineClient:
                 self.cache_size -= len(evicted)
 
     def request(self, provider, url, canceled, *, limit=1_048_576, cache=True, body=None):
+        connectivity.require_network()
         cache = cache and body is None
         deadline = monotonic() + 15
         lock = self.locks[provider]
@@ -117,6 +123,7 @@ class OnlineClient:
                     raise LookupError("Lookup canceled.")
                 self.not_before[provider] = monotonic() + INTERVAL[provider]
                 try:
+                    connectivity.results[provider] = "Check failed or interrupted"
                     payload = self.read_response(request, canceled, deadline, request_timeout, limit)
                 except HTTPError as error:
                     with error:
@@ -133,6 +140,7 @@ class OnlineClient:
                     if isinstance(getattr(error, "reason", error), SSLCertVerificationError):
                         raise LookupError(f"The HTTPS certificate for {provider} could not be verified.") from None
                     raise LookupError(f"Could not reach {provider}. Check the connection and try again.") from None
+                connectivity.results[provider] = "Reached"
                 if cache:
                     self.remember(url, payload)
                 return payload
@@ -140,6 +148,7 @@ class OnlineClient:
             lock.release()
 
     def read_response(self, request, canceled, deadline, timeout, limit):
+        connectivity.require_network()
         with self.open_url(request, timeout=max(.1, min(timeout, deadline - monotonic()))) as response:
             chunks = bytearray()
             while not canceled.is_set() and monotonic() < deadline:
@@ -287,10 +296,15 @@ def recording_choices(data, track):
             score = (album.casefold() != track.album.casefold(),
                      abs(length - track.duration) if length and track.duration else 86_400_000,
                      -integer(recording.get("score")))
-            fields = {"title": title, "artist": artist, "album": album, "album_artist": release_artist, "recording_id": recording_id,
+            fields = {"title": title, "artist": artist, "album": album, "album_artist": release_artist,
+                      "recording_id": recording_id, "duration": length,
                       "year": date[:4] if re.match(r"^[1-9][0-9]{3}", date) else ""}
             caption = " · ".join(part for part in (title, artist, album, date, text_field(release.get("country")),
                                                   text_field(release.get("disambiguation")), key[:8]) if part)
+            if recording_id:
+                caption += " · MBID " + recording_id[:8]
+            if length:
+                caption += f" · {length/1000:.1f} s"
             matches.append((score, key, caption, fields))
     return [(key, caption, fields) for _, key, caption, fields in sorted(matches, key=lambda item: item[0])[:8]]
 
@@ -303,6 +317,8 @@ def lyric_choices(data, track):
         synced = item.get("syncedLyrics")
         plain = item.get("plainLyrics")
         value = synced if isinstance(synced, str) and synced.strip() else plain
+        if item.get("instrumental") is True and not value:
+            value = "Instrumental"
         if not isinstance(value, str) or not value.strip() or len(value) > 150_000:
             continue
         duration = item.get("duration")
