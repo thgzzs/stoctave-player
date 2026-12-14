@@ -35,6 +35,10 @@ All contacted services can see your network address. Use HTTPS where possible. A
 
 **Library and backup** exports a snapshot of the SQLite catalog and stored artwork. It can contain filesystem locations, station URLs, profile names and addresses, playlists, ratings, settings, queue positions, saved metadata, lyrics, local history and pending submissions. Keep the archive private. A restore can return earlier pending listens. Review them before reconnecting an account.
 
+With **Keep three daily library backups** enabled, Stoctave checks once an hour while running and saves at most one automatic snapshot per 24 hours. It rotates three files in the backups folder shown in Music locations and backup. A new archive replaces the oldest only after a complete write. Disabling rotation keeps existing snapshots. These local archives share the disk with the catalog. Copy backups elsewhere for protection against disk failure.
+
+**Add music → Review undo of last tag batch** previews a reversal of successfully written fields during this session. It rechecks file identity, size, timestamps and affected values before replacing each file. It skips stale files. A canceled undo keeps the unattempted portion available for review.
+
 Restoring the snapshot replaces the catalog and its artwork. Audio files, earlier file tags, sidecars, external accounts and system credential stores are outside this archive. Keep a separate backup of originals before writing tags. Each tag update replaces one file at a time. After interruption, review completed, failed and untouched items. Reopen a fresh preview for changed files and retry only the outstanding edits.
 
 ## Provider acceptance

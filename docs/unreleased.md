@@ -2,6 +2,14 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.12.0
+
+[Release notes](release-0.12.0.md) · [Layout, audio, package and performance checks](verification-0.12.0.md)
+
+- The fixed library header keeps the same tab targets across four views.
+- Queue moves share one shuffle rule. Catalog browsing and recommendations distinguish confirmed editions.
+- Automatic headroom, soft limiting, output tuning, visualizations and rotating backups are optional.
+
 ## Stoctave 0.11.0
 
 [Release notes](release-0.11.0.md) · [Network controls](privacy.md) · [Queue and audio measurements](benchmarks.md)

@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.11.0 release notes](docs/release-0.11.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.12.0 release notes](docs/release-0.12.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.11.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.12.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -46,11 +46,17 @@ Use the system Python when creating the environment so it can see the distributi
 
 ### Library and playlists
 
+- Switch between Overview, Albums, Songs and Favorites from one fixed header. Confirmed editions stay separate across album views and recommendations. **From your library** also lists unfinished albums.
+- Open **Add music** for library health, classical tags or a preview of the last tag batch you can undo. **Music locations and backup** can rotate three daily catalog and artwork snapshots. [Back up audio separately](docs/privacy.md#keep-backups-private).
+
 - Choose **Add music** to import files, watch a folder, or import an M3U, M3U8, or PLS playlist. Stoctave watches for directory changes, checks all folders at startup and every 30 minutes, and retries disconnected roots or failed watches every three minutes. For a missed edit or a network share, choose **Rescan music folders**. The **Music locations and backup** dialog manages folders, missing files, and database and artwork backups.
 - From a track’s context menu, play it, queue it, favorite it, add it to a playlist, or explicitly edit its file tags. Double-click a track or press Enter to play it. Ctrl+F opens local search. Use `path:"Live Demos"` to match a filename or folder, or enable **Include similar matches** to look for a near match when the exact search is empty.
 - Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist. **Export portable playlist** preserves mixed sources and duplicate entries in a `.stoctave.json` file. Import it from **Add music** and use the preview to map folders or link servers. **Undo last saved playlist edit** restores the previous order and removed occurrences until you save another edit or add tracks.
 
 ### Playback and appearance
+
+- Drag a queue entry or move it with the keyboard. The queue menu can undo the latest move or removal. Shuffle remembers occurrences across restarts.
+- In **Settings → Audio**, choose automatic headroom, soft limiting or DSP bypass. Recall tuning manually for a selected output. **Appearance** offers spectrum, VU and oscilloscope views. **Desktop** can keep only the mini player on top.
 
 - Drag a panel divider to give the library or queue more room. Track titles stay visible as the album and artist columns fold away. On small windows, the navigation and inspector buttons open a single panel at a time.
 - Use **Settings → Appearance** for 85–155% text size independently of the desktop's display scale. In Focus mode, resize the window to move the credits [below the artwork](docs/stoctave-focus-portrait.webp) or [beside it](docs/stoctave-focus-wide.webp).
@@ -79,9 +85,7 @@ Use the system Python when creating the environment so it can see the distributi
 
 ## Performance
 
-On an AMD EPYC 9V74 virtual machine with ext4, Debian 13, Python 3.13.5, PySide6 6.12.1 offscreen and GStreamer 1.26.2, four runs of each build compared 0.10.0 (`779f2fb`) with 0.11.0 (`41abf2b`). For 0.11.0, first paint took 238–260 ms, idle RSS was 92.30–92.34 MiB and first local FLAC output took 4.77–4.93 ms. Search p95 on 100,000 synthetic rows rose from 0.73–0.99 to 0.94–1.13 ms.
-
-One five-minute run per build with 24 tagged FLACs, distinct covers, 100,000 queue positions and five background scans recorded no software output gaps above 50 ms. Physical devices and native large-library results remain open. [Full comparison and reproduction steps](docs/benchmarks.md)
+The [0.12.0 comparison](docs/verification-0.12.0.md) covers 100,000 synthetic rows, clocked playback, queue changes, rescan cost and 17 display configurations. The combined candidate measured 310 ms median first paint, 1.11 ms median search p95 and 45.82 ms median scroll and redraw p95. [Earlier measurements and protocols](docs/benchmarks.md) include limitations and workloads.
 
 ### Folder monitoring measurements
 

@@ -1,5 +1,9 @@
 # Performance and audio verification
 
+## Stoctave 0.12.0
+
+[See the matched runs, search variability, session timings, layout matrix, clipping counts and delayed stream captures](verification-0.12.0.md).
+
 ## Queue and audio measurements for 0.11.0
 
 The comparison uses 0.10.0 at `779f2fb` and the 0.11.0 implementation at `41abf2b`. Both ran on the same AMD EPYC 9V74 virtual machine, ext4, Debian 13, Python 3.13.5, PySide6 6.12.1 offscreen and GStreamer 1.26.2. Results describe software sinks and generated media. OS caches remained warm. No physical endpoint, cold boot, wide-area service or personal 100,000-recording library was measured.
