@@ -345,6 +345,31 @@ class SettingsPage(QWidget):
         self.balance.setValue(round(100 * self.dsp["balance"]))
         self.balance.setEnabled(self.host.engine.supports("audiopanorama"))
         self.row(form, "Stereo balance", self.balance)
+        self.tunings = dict(self.original.get("output_tunings", {}))
+        self.tuning_bands = list(self.dsp["bands"])
+        self.remember_tuning = self.check("Save tuning for this output on Apply", False)
+        content.addWidget(self.remember_tuning)
+        self.load_tuning = button(self.t("Recall saved tuning"), self.recall_tuning, style="flat")
+        content.addWidget(self.load_tuning)
+        self.device.currentIndexChanged.connect(self.select_tuning)
+        self.select_tuning()
+
+    def select_tuning(self, *_):
+        self.remember_tuning.setChecked(False)
+        key = self.device.currentData()
+        self.remember_tuning.setEnabled(bool(key))
+        self.load_tuning.setEnabled(bool(key and key in self.tunings))
+
+    def recall_tuning(self):
+        # Never apply headphone compensation just because the default device changed.
+        if profile := self.tunings.get(self.device.currentData()):
+            self.tuning_bands = list(profile["bands"])
+            self.preamp.setValue(profile["preamp"])
+            self.balance.setValue(profile["balance"])
+            self.reserve.setChecked(profile["auto_headroom"])
+            self.limiter.setChecked(profile["limiter"] and self.limiter.isEnabled())
+            self.bypass.setChecked(False)
+
 
     def build_spectrum(self, content):
         self.analyzer = self.check("Show visualization in Now Playing", self.dsp["spectrum"])
@@ -562,13 +587,17 @@ class SettingsPage(QWidget):
             self.show_error("Settings were unchanged because a keyboard shortcut is invalid or duplicated.")
             return
         dsp = dict(replaygain=self.gain.isChecked(), album_gain=self.album_gain.isChecked(),
-                   bands=self.host.dsp["bands"], preamp=self.preamp.value(), auto_headroom=self.reserve.isChecked(),
+                   bands=self.tuning_bands, preamp=self.preamp.value(), auto_headroom=self.reserve.isChecked(),
                    limiter=self.limiter.isChecked(), bypass=self.bypass.isChecked(),
                    balance=self.balance.value() / 100, spectrum=self.analyzer.isChecked(),
                    spectrum_bands=self.spectrum_size.currentData())
+        if self.device.currentData() and self.remember_tuning.isChecked():
+            self.tunings[self.device.currentData()] = dict(bands=self.tuning_bands, preamp=self.preamp.value(),
+                                                          balance=self.balance.value(), auto_headroom=self.reserve.isChecked(),
+                                                          limiter=self.limiter.isChecked())
         hidden = [item.data(Qt.ItemDataRole.UserRole) for i in range(self.navigation.count())
                   if (item := self.navigation.item(i)).checkState() == Qt.CheckState.Unchecked]
-        updates = dict(theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
+        updates = dict(output_tunings=self.tunings, theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
                        scale=self.scale.value(), language=self.language.currentData(), hidden_nav=hidden,
                        always_on_top=self.always_on_top.isChecked(), mini_top=self.mini_top.isChecked(), tray=self.tray.isChecked(),
                        notifications=self.notifications.isChecked(),

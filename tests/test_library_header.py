@@ -125,3 +125,21 @@ class HeaderTests(unittest.TestCase):
         self.assertFalse(any(active[key] for key in ("preamp", "balance", "limiter", "auto_headroom", "replaygain")))
         self.assertEqual(profile["bands"], [4]*10)
         self.assertTrue(w.output_dsp(profile | {"bypass": False}, False)["limiter"])
+
+    def test_device_tuning_is_explicit_and_separate_from_volume(self):
+        w = self.window()
+        w.preferences()
+        page = w.settings_view
+        page.device.addItem("Headphones", "phones")
+        page.device.setCurrentIndex(page.device.count()-1)
+        page.tunings["phones"] = dict(bands=[-1]*10, preamp=-5, balance=5, limiter=False, auto_headroom=True)
+        page.select_tuning()
+        self.assertTrue(page.load_tuning.isEnabled())
+        self.assertEqual(page.preamp.value(), 0)
+        page.load_tuning.click()
+        self.assertEqual(page.tuning_bands, [-1]*10)
+        self.assertEqual(page.preamp.value(), -5)
+        self.assertEqual(w.dsp["preamp"], 0)
+        page.device.setCurrentIndex(0)
+        self.assertFalse(page.load_tuning.isEnabled())
+        self.assertFalse(page.remember_tuning.isEnabled())
