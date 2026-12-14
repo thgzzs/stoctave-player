@@ -87,3 +87,48 @@ def stage_archive(filename, root, stopped):
         directory.cleanup()
         check_cancel(stopped)
         raise ValueError(str(error)) from None
+
+
+def save_archive(catalog, destination, stopped):
+    """Commit only a complete catalog and artwork archive, on the same filesystem."""
+    from os import fsync, replace
+    from zipfile import ZIP_DEFLATED
+
+    def check(*_):
+        if stopped():
+            raise ValueError("Library backup canceled.")
+
+    check()
+    with TemporaryDirectory(prefix=".stoctave-save-", dir=destination.parent) as folder:
+        database = Path(folder) / "library.sqlite3"
+        with closing(catalog.connect()) as source, closing(sqlite3.connect(database)) as copy:
+            source.backup(copy, pages=256, progress=check)
+        staged = Path(folder) / "backup.zip"
+        with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=1) as archive:
+            with database.open("rb") as source, archive.open("library.sqlite3", "w", force_zip64=True) as target:
+                while block := source.read(1024 * 1024):
+                    check()
+                    target.write(block)
+            for item in catalog.artwork.iterdir():
+                check()
+                if re.fullmatch("[0-9a-f]{64}", item.name) and item.is_file() and not item.is_symlink():
+                    data = item.read_bytes()
+                    if len(data) > ART_LIMIT or sha256(data).hexdigest() != item.name:
+                        raise ValueError("Artwork changed or is damaged. Previous backup retained.")
+                    archive.writestr("artwork/" + item.name, data)
+        with staged.open("r+b") as stream:
+            fsync(stream.fileno())
+        check()
+        replace(staged, destination)
+    return destination
+
+
+def rotate_archive(catalog, stopped):
+    """Only the three reserved slots in the private application directory rotate."""
+    folder = catalog.directory / "backups"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink():
+        raise ValueError("Choose a regular local backup folder.")
+    slots = [folder / f"stoctave-auto-{n}.zip" for n in range(1, 4)]
+    target = min(slots, key=lambda path: path.stat().st_mtime_ns if path.exists() else -1)
+    return save_archive(catalog, target, stopped)

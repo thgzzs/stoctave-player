@@ -104,7 +104,7 @@ def prepare_tags(paths, fields, stopped, progress):
     return edits, errors, stopped()
 
 
-def apply_tags(edits, stopped, progress, *, attempted=None):
+def apply_tags(edits, stopped, progress, *, attempted=None, undo=None):
     updated, errors = [], []
     for index, edit in enumerate(edits, 1):
         if stopped():
@@ -127,7 +127,10 @@ def apply_tags(edits, stopped, progress, *, attempted=None):
             for key, previous, values in edit.changes:
                 if tuple(str(value) for value in media.get(key, ())) != previous:
                     raise ValueError("File changed after the preview. Open a new preview before saving.")
-                media[key] = list(values)
+                if values:
+                    media[key] = list(values)
+                elif key in media:
+                    del media[key]
             media.save()
             with staged.open("r+b") as stream:
                 os.fsync(stream.fileno())
@@ -138,6 +141,9 @@ def apply_tags(edits, stopped, progress, *, attempted=None):
                 raise ValueError("File changed while the tags were being saved.")
             os.replace(staged, edit.path)
             updated.append(str(edit.location))
+            if undo is not None:
+                undo.append(Edit(edit.location, edit.path, fingerprint(edit.path),
+                                 tuple((key, after, before) for key, before, after in edit.changes)))
         except TAG_ERRORS as exc:
             errors.append(f"{edit.location.name}: {exc}")
         finally:

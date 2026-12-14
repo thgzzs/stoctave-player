@@ -153,6 +153,7 @@ class Window(QMainWindow):
         self.radio_retry_at = self.radio_start_by = None
         self.counted = False
         self.restoring_backup = False
+        self.tag_undo = []
         self.listenbrainz = None
         self.position = self.saved_position
         self.volume = min(100, max(0, self.settings.get("volume", 74)))
@@ -242,6 +243,12 @@ class Window(QMainWindow):
         self.rescan_timer = QTimer(self)
         self.rescan_timer.timeout.connect(self.rescan)
         self.rescan_timer.start(30 * 60_000)
+        self.backup_timer = QTimer(self)
+        self.backup_timer.setInterval(60 * 60_000)
+        self.backup_timer.timeout.connect(self.check_backup)
+        if self.settings.get("daily_backup"):
+            self.backup_timer.start()
+            QTimer.singleShot(60_000, self, self.check_backup)
         self.folders.retry.connect(lambda paths: self.import_paths(paths, reason="recovery"))
         if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
             from .mpris import Mpris
@@ -2935,6 +2942,9 @@ class Window(QMainWindow):
             menu.addAction(self.text("Cancel library work"), self.cancel_library_work)
         elif getattr(self, "pending_gain", None):
             menu.addAction(self.text("Resume ReplayGain analysis"), self.resume_gain)
+        if self.tag_undo:
+            menu.addAction(self.text("Review undo of last tag batch…"),
+                           lambda: self.preview_tags((self.tag_undo, [], False), undo=True))
         menu.addAction(self.text("Library health…"), lambda: self.run_maintenance("health"))
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
@@ -3600,6 +3610,15 @@ class Window(QMainWindow):
             button(self.text("Verify files"), lambda: (dialog.accept(), self.run_maintenance("files"))),
         ]))
         body.flow.addWidget(rule())
+        automatic = QCheckBox(self.text("Keep three daily library backups"))
+        automatic.setChecked(self.settings.get("daily_backup", False))
+        automatic.toggled.connect(self.toggle_backup)
+        body.flow.addWidget(automatic)
+        hint = label(self.text("Catalog and artwork only. Back up your audio files separately.") +
+                     "\n" + str(self.db.directory / "backups"), "muted")
+        hint.setWordWrap(True)
+        hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.flow.addWidget(hint)
         body.flow.addWidget(ActionGrid([
             button(self.text("Export library backup…"), self.backup),
             button(self.text("Restore library backup…"), lambda: self.restore_backup(dialog)),
@@ -3611,22 +3630,34 @@ class Window(QMainWindow):
     def backup(self):
         path, _ = QFileDialog.getSaveFileName(self, self.text("Export Stoctave backup"), "stoctave-library.zip", self.text("Stoctave backup (*.zip)"))
         if path:
-            from zipfile import ZIP_DEFLATED, ZipFile
-            import tempfile
-            try:
-                path = str(Path(path).with_suffix(".zip"))
-                self.save_state()
-                with tempfile.TemporaryDirectory() as directory:
-                    database = Path(directory) / "library.sqlite3"
-                    self.db.export(database)
-                    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
-                        archive.write(database, "library.sqlite3")
-                        for item in self.db.artwork.iterdir():
-                            if item.is_file() and re.fullmatch("[0-9a-f]{64}", item.name):
-                                archive.write(item, "artwork/" + item.name)
-                self.notify(f"Backup saved to {path}")
-            except (OSError, ValueError) as error:
-                QMessageBox.warning(self, self.text("Backup failed"), str(error))
+            from .backup import save_archive
+            self.save_state()
+            self.run_library_job(lambda stopped, _: save_archive(self.db, Path(path).with_suffix(".zip"), stopped),
+                                 "Saving library backup…", lambda name: self.notify(f"Backup saved to {name}"))
+
+    def toggle_backup(self, enabled):
+        self.settings["daily_backup"] = enabled
+        self.save_state()
+        if enabled:
+            self.backup_timer.start()
+            self.check_backup()
+        else:
+            self.backup_timer.stop()
+
+    def check_backup(self):
+        if (not self.settings.get("daily_backup") or self.closing or self.restoring_backup
+                or self.maintenance or self.scan_thread):
+            return
+        last = self.db.setting("last_auto_backup", 0)
+        if 0 <= time.time() - last < 86400:
+            return
+        from .backup import rotate_archive
+
+        def saved(name):
+            self.db.configure("last_auto_backup", int(time.time()))
+            self.notify(f"Backup saved to {name}")
+
+        self.run_library_job(lambda stopped, _: rotate_archive(self.db, stopped), "Saving library backup…", saved)
 
     def restore_backup(self, parent):
         from sqlite3 import DatabaseError
@@ -3739,6 +3770,8 @@ class Window(QMainWindow):
         self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
         self.position = self.saved_position
         self.settings = self.db.setting("preferences", {})
+        self.tag_undo = []
+        self.settings["daily_backup"] = self.backup_timer.isActive()
         connectivity.set_offline(self.settings.get("offline", False))
         self.album_grid = self.settings.get("album_grid", True)
         self.pins = self.db.setting("pins", [])
@@ -4195,7 +4228,7 @@ class Window(QMainWindow):
             return edits, errors, stopped()
         self.run_library_job(prepare, "Reading current ReplayGain tags…", self.preview_tags)
 
-    def preview_tags(self, result):
+    def preview_tags(self, result, *, undo=False):
         edits, errors, canceled = result
         if canceled:
             self.notify("Tag preview canceled.")
@@ -4206,7 +4239,7 @@ class Window(QMainWindow):
                 self.notice_label.setToolTip("\n".join(errors[:100]))
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle(self.text("Preview tag changes"))
+        dialog.setWindowTitle(self.text("Undo tag changes" if undo else "Preview tag changes"))
         dialog.resize(620, 450)
         layout = stack(dialog, margins=15, spacing=10)
         layout.addWidget(label(f"{len(edits):,} files to update  ·  {len(errors):,} skipped", "strong"))
@@ -4242,13 +4275,17 @@ class Window(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             def save(stopped, progress):
                 attempted = []
-                result = apply_tags(edits, stopped, progress, attempted=attempted)
-                return *result, edits[len(attempted):]
+                reverse = []
+                result = apply_tags(edits, stopped, progress, attempted=attempted, undo=reverse)
+                remaining = edits[len(attempted):]
+                return *result, remaining, remaining if undo else reverse
 
             self.run_library_job(save, "Saving audio tags…", self.tags_saved)
 
     def tags_saved(self, result):
-        updated, errors, canceled, untouched = result
+        updated, errors, canceled, untouched, reverse = result
+        if updated or reverse:
+            self.tag_undo = reverse
         summary = f"{len(updated):,} files updated  ·  {len(errors):,} errors  ·  {len(untouched):,} untouched" + ("  ·  canceled" if canceled else "")
 
         def show_result():

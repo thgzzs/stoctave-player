@@ -34,6 +34,25 @@ class AudioToolsTests(unittest.TestCase):
             metadata["comment"] = ["Unrelated metadata preserved"]
             metadata.save()
 
+    def test_partial_batch_undo_rejects_files_changed_since_save(self):
+        third = self.root / "third.flac"
+        shutil.copyfile(self.first, third)
+        edits, errors, _ = prepare_tags([self.first, self.second, third], validate_tags({"artist": "Saved"}),
+                                        lambda: False, lambda *_: None)
+        self.assertFalse(errors)
+        reverse = []
+        saved, errors, canceled = apply_tags(edits, lambda: len(reverse) == 2, lambda *_: None, undo=reverse)
+        self.assertEqual((len(saved), errors, canceled), (2, [], True))
+        changed = FLAC(self.second)
+        changed["artist"] = ["Other editor"]
+        changed.save()
+        restored, errors, canceled = apply_tags(reverse, lambda: False, lambda *_: None)
+        self.assertEqual((restored, len(errors), canceled), ([str(self.first)], 1, False))
+        self.assertFalse(FLAC(self.first).get("artist"))
+        self.assertEqual(FLAC(self.first)["comment"], ["Unrelated metadata preserved"])
+        self.assertEqual(FLAC(self.second)["artist"], ["Other editor"])
+        self.assertFalse(FLAC(third).get("artist"))
+
     def test_interrupted_batch_rechecks_each_file_without_altering_audio(self):
         third = self.root / "third.flac"
         shutil.copyfile(self.first, third)

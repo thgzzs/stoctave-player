@@ -61,3 +61,33 @@ class Editions(unittest.TestCase):
             self.assertEqual(len(db.albums(editions=True)), 3)
             self.assertEqual(len(db.tracks(group=("album", ("Record", "Artist")), ids=True)), 5)
             self.assertEqual(db.library_health(lambda: False), (5, 0, 5, 0, 0))
+
+
+class Recovery(unittest.TestCase):
+    def test_rotation_has_three_slots_and_cancel_keeps_previous_archive(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from stoctave.backup import rotate_archive, stage_archive
+        from stoctave.library import Catalog
+
+        with TemporaryDirectory() as directory:
+            catalog = Catalog(directory)
+            cover = catalog.store_artwork(b"test artwork")
+            original = Path(directory) / "private.flac"
+            original.write_bytes(b"audio")
+            for n in range(4):
+                catalog.configure("revision", n)
+                archive = rotate_archive(catalog, lambda: False)
+            snapshots = {path: path.read_bytes() for path in archive.parent.glob("*.zip")}
+            self.assertEqual(len(snapshots), 3)
+            calls = iter([False, False, True])
+            with self.assertRaisesRegex(ValueError, "canceled"):
+                rotate_archive(catalog, lambda: next(calls, True))
+            self.assertEqual({path: path.read_bytes() for path in archive.parent.glob("*.zip")}, snapshots)
+            staged = stage_archive(archive, directory, lambda: False)
+            try:
+                self.assertEqual(staged.catalog.setting("revision"), 3)
+                self.assertEqual((staged.catalog.artwork / cover).read_bytes(), b"test artwork")
+                self.assertFalse((staged.catalog.directory / original.name).exists())
+            finally:
+                staged.directory.cleanup()
