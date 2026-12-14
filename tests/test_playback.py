@@ -457,6 +457,31 @@ class PlaybackTests(unittest.TestCase):
             engine.load(self.file)
             self.until(engine, lambda events: ("ended", None) in events)
 
+    def test_bounded_scope_and_meter_with_live_protection(self):
+        from threading import Event
+        engine, sink = self.make_engine()
+        if not all(engine.supports(name) for name in ("level", "equalizer-10bands")):
+            self.skipTest("Level and EQ are required")
+        ready = Event()
+        engine.wake_on_end(ready.set)
+        engine.configure_dsp(auto_headroom=True, meter=True)
+        engine.meter_messages(True)
+        self.assertEqual(engine.filters["reserve"].get_property("volume"), 1)
+        self.assertTrue(engine.load(self.file))
+        frames = self.until(engine, lambda events: any(kind == "rms" for kind, _ in events))
+        self.assertTrue(any(kind == "peak" and len(value) == 2 for kind, value in frames))
+        values = engine.scope_samples()
+        self.assertTrue(0 < len(values) <= 256)
+        self.assertTrue(0 < max(values) <= 1)
+        engine.update_equalizer([6, 3] + [0] * 8)
+        self.assertAlmostEqual(engine.filters["reserve"].get_property("volume"), 10 ** (-10/20), places=5)
+        engine.update_equalizer([0] * 10)
+        self.assertEqual(engine.filters["reserve"].get_property("volume"), 1)
+        engine.meter_messages(False)
+        self.assertFalse(engine.meter.get_property("post-messages"))
+        self.assertTrue(ready.wait(3))
+        self.until(engine, lambda events: ("ended", None) in events)
+
     def test_spectrum_uses_decoded_audio(self):
         engine, _ = self.make_engine()
         if not engine.supports("spectrum"):

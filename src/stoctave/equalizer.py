@@ -1,6 +1,8 @@
 """Floating ten-band equalizer anchored to the playback dock."""
 from __future__ import annotations
 
+from time import monotonic
+
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QSlider, QStyle, QWidget
@@ -127,6 +129,10 @@ class EqualizerPopup(QWidget):
             self.bands.append(slider)
             row.addWidget(column, 1)
         content.addWidget(bank, 1)
+        self.clip_until = 0
+        self.peak = label(host.text("Post-DSP peak") + "  —", "muted")
+        content.addWidget(self.peak)
+        self.peak.setVisible(host.engine.meter is not None)
         self.headroom = label("", "muted")
         self.headroom.setWordWrap(True)
         content.addWidget(self.headroom)
@@ -138,10 +144,19 @@ class EqualizerPopup(QWidget):
             content.addWidget(message)
         self.sync()
 
+    def show_peak(self, db):
+        now = monotonic()
+        if db >= -.001:
+            self.clip_until = now + 2
+        if now < self.clip_until:
+            self.peak.setText(self.host.text("Possible clipping after DSP"))
+        else:
+            self.peak.setText(self.host.text("Post-DSP peak") + f"  {max(-120, db):.1f} dBFS")
+
     def sync(self):
         bands = tuple(self.host.dsp["bands"])
         peak = max(bands, default=0)
-        self.headroom.setVisible(peak > 0 and self.host.dsp.get("preamp", 0) > -peak)
+        self.headroom.setVisible(not self.host.dsp.get("auto_headroom") and peak > 0 and self.host.dsp.get("preamp", 0) > -peak)
         self.headroom.setText(self.host.text("Boosts may clip. Try a preamp of {gain} dB or lower in Audio.").format(
             gain=-min(20, peak + 3)))
         preset = next((name for name, levels in PRESETS.items() if levels == bands), "Custom")

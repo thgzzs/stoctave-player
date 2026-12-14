@@ -21,6 +21,12 @@ AUDIO_QUEUE_MS = 30
 FLAT_EQ = (0,) * 10
 
 
+def headroom_db(preamp, bands):
+    """Conservative reserve for overlapping positive filters, with 1 dB margin."""
+    boost = max(0, preamp) + sum(max(0, band) for band in bands)
+    return boost + 1 if boost else 0
+
+
 class AudioEngine:
     """GStreamer owns decoding, clocking, DSP and the audio sink."""
 
@@ -30,6 +36,9 @@ class AudioEngine:
         if self.pipeline is None:
             raise RuntimeError("GStreamer playbin3 is unavailable. Install gst-plugins-base.")
         self.bus = self.pipeline.get_bus()
+        self.end_handler = None
+        self.meter = None
+        self.scope_sink = None
         self.lock = threading.RLock()
         self.following = None
         self.following_gain = 0.0
@@ -115,6 +124,8 @@ class AudioEngine:
                 element.set_property("max-size-time", AUDIO_QUEUE_MS * Gst.MSECOND)
         if not element.flags & Gst.ElementFlags.SINK:
             return
+        if element.find_property("last-sample") and (audio_chain or isinstance(element, GstAudio.StreamVolume)):
+            self.scope_sink = element
         if isinstance(element, GstAudio.StreamVolume):
             output = element
         elif audio_chain and isinstance(element, Gst.Bin):
@@ -137,7 +148,18 @@ class AudioEngine:
         flags = int(self.pipeline.get_property("flags"))
         self.pipeline.set_property("flags", flags | 256 if milliseconds else flags & ~256)
 
+    def wake_on_end(self, wake):
+        """Notify the event loop only. The consumer still owns the bus and queue."""
+        if self.end_handler is not None:
+            self.bus.disconnect(self.end_handler)
+            self.bus.disable_sync_message_emission()
+            self.end_handler = None
+        if wake is not None:
+            self.bus.enable_sync_message_emission()
+            self.end_handler = self.bus.connect("sync-message::eos", lambda *_: wake())
+
     def close(self):
+        self.wake_on_end(None)
         self.stop()
         self.tls_database = None
         if self.trust_bundle:
@@ -158,6 +180,7 @@ class AudioEngine:
         self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
+        self.scope_sink = None
         self.remote_bitrate = 0
         self.buffering = False
         self.live = self.remote = self.remote_ready = self.remote_seekable = False
@@ -337,6 +360,9 @@ class AudioEngine:
                     code = structure.get_value("http-status-code")
                     if type(code) is int:
                         self.radio_http = code
+                if structure and structure.get_name() == "level" and message.src == self.meter:
+                    events.append(("peak", tuple(structure.get_value("peak"))))
+                    events.append(("rms", tuple(structure.get_value("rms"))))
                 if structure and structure.get_name() == "spectrum":
                     # get_value cannot marshal GstValueList without the optional gst-python overrides.
                     ok, values = structure.get_list("magnitude")
@@ -416,24 +442,58 @@ class AudioEngine:
         if spectrum is not None and spectrum.get_property("post-messages") != enabled:
             spectrum.set_property("post-messages", enabled)
 
+    def scope_samples(self):
+        """Read one bounded snapshot on the UI thread, without a streaming callback."""
+        import struct
+
+        sink = self.scope_sink or self.sink
+        if not sink or not sink.find_property("last-sample"):
+            return ()
+        sample = sink.get_property("last-sample")
+        if not sample or not sample.get_caps() or not sample.get_buffer():
+            return ()
+        caps = sample.get_caps().get_structure(0)
+        if caps.get_string("layout") != "interleaved":
+            return ()
+        fmt = caps.get_string("format") or ""
+        kind = {"S16": "h", "S32": "i", "F32": "f", "F64": "d"}.get(fmt[:-2])
+        channels = caps.get_value("channels")
+        if not kind or not 1 <= channels <= 32:
+            return ()
+        width = struct.calcsize(kind)
+        frame = width * channels
+        buf = sample.get_buffer()
+        count = min(256, buf.get_size() // frame)
+        data = buf.extract_dup(0, count * frame)
+        divisor = (1 << (8*width - 1)) if fmt.startswith("S") else 1
+        pattern = ("<" if fmt.endswith("LE") else ">") + kind + "x" * (frame - width)
+        return tuple(max(-1., min(1., value/divisor)) for value, in struct.iter_unpack(pattern, data))
+
+    def meter_messages(self, enabled):
+        if self.meter is not None and self.meter.get_property("post-messages") != enabled:
+            self.meter.set_property("post-messages", enabled)
+
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
-                      spectrum=False, spectrum_bands=32):
-        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands)
+                      spectrum=False, spectrum_bands=32, auto_headroom=False, meter=False):
+        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands, auto_headroom, meter)
         if profile == self.dsp_profile and (self.update_equalizer(bands) or not any(bands)):
             return
         filters = {}
         for kind, enabled in [
-            ("rgvolume", replaygain), ("equalizer-10bands", any(bands) or self.supports("equalizer-10bands")),
+            ("rgvolume", replaygain), ("reserve", auto_headroom),
+            ("equalizer-10bands", any(bands) or self.supports("equalizer-10bands")),
             ("volume", preamp != 0), ("audiopanorama", balance != 0), ("spectrum", spectrum),
         ]:
             if enabled:
-                element = Gst.ElementFactory.make(kind)
+                element = Gst.ElementFactory.make("volume" if kind == "reserve" else kind)
                 if element is None:
                     raise RuntimeError(f"GStreamer plug-in {kind} is unavailable.")
                 filters[kind] = element
         if "equalizer-10bands" in filters:
             for i, gain in enumerate(bands or FLAT_EQ):
                 filters["equalizer-10bands"].set_property(f"band{i}", gain)
+        if "reserve" in filters:
+            filters["reserve"].set_property("volume", 10 ** (-headroom_db(preamp, bands) / 20))
         if "volume" in filters:
             filters["volume"].set_property("volume", 10 ** (preamp / 20))
         if "audiopanorama" in filters:
@@ -450,7 +510,8 @@ class AudioEngine:
         if splitter:
             Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")
         chain = None
-        if filters or splitter:
+        level = Gst.ElementFactory.make("level") if meter else None
+        if filters or splitter or level:
             chain = Gst.Bin.new("stoctave-dsp")
             items = [Gst.ElementFactory.make("audioconvert")]
             if splitter:
@@ -473,6 +534,10 @@ class AudioEngine:
                 elif kind == "audiopanorama" and "equalizer-10bands" in filters:
                     items.append(Gst.ElementFactory.make("audioconvert"))
                 items.append(element)
+            if level:
+                level.set_property("interval", 100 * Gst.MSECOND)
+                level.set_property("post-messages", False)
+                items.append(level)
             if filters:
                 items.append(Gst.ElementFactory.make("audioconvert"))
             for current in items:
@@ -484,6 +549,8 @@ class AudioEngine:
             chain.add_pad(Gst.GhostPad.new("src", items[-1].get_static_pad("src")))
         self.stop()
         self.filters = filters
+        self.meter = level
+        self.preamp = preamp
         self.pipeline.set_property("audio-filter", chain)
         self.dsp_profile = profile
 
@@ -491,10 +558,23 @@ class AudioEngine:
         equalizer = self.filters.get("equalizer-10bands")
         if not equalizer:
             return False
+        reserve = self.filters.get("reserve")
+        if reserve:
+            target = 10 ** (-headroom_db(self.preamp, bands) / 20)
+            previous = reserve.get_property("volume")
+            if target < previous:
+                reserve.set_property("volume", target)
+        # Remove boosts before applying new ones, including live preset changes.
+        changes = []
         for index, gain in enumerate(bands or FLAT_EQ):
             band = f"band{index}"
-            if equalizer.get_property(band) != gain:
-                equalizer.set_property(band, gain)
+            old = equalizer.get_property(band)
+            if old != gain:
+                changes.append((gain - old, band, gain))
+        for _, band, gain in sorted(changes):
+            equalizer.set_property(band, gain)
+        if reserve and target > previous:
+            reserve.set_property("volume", target)
         return True
 
     def _audio_stream_start(self, pad, info):

@@ -10,7 +10,7 @@ from stoctave.loudness import fallback_gain
 from stoctave.playback import AudioEngine, Gst
 
 
-def capture(path, mode, preamp, boost):
+def capture(path, mode, preamp, boost, index=5, protect=False):
     sink = Gst.ElementFactory.make("appsink")
     sink.set_property("sync", False)
     sink.set_property("emit-signals", True)
@@ -24,10 +24,13 @@ def capture(path, mode, preamp, boost):
 
     sink.connect("new-sample", receive)
     engine = AudioEngine(sink)
+    peaks = []
     album = mode == "album"
     try:
         engine.configure_dsp(replaygain=bool(mode), album_gain=album, preamp=preamp,
-                             bands=[0] * 5 + [boost] + [0] * 4)
+                             bands=[boost if band == index else 0 for band in range(10)],
+                             auto_headroom=protect, meter=True)
+        engine.meter_messages(True)
         engine.volume(1.0)
         gain = fallback_gain((3, .98, -2, .99, ""), album, preamp) if mode else 0
         assert engine.load(path, gain=gain)
@@ -36,8 +39,10 @@ def capture(path, mode, preamp, boost):
             for event, message in engine.poll():
                 if event == "error":
                     raise RuntimeError(message)
+                if event == "peak":
+                    peaks.extend(message)
                 if event == "ended":
-                    return pcm
+                    return pcm, max(peaks)
             sleep(.005)
         raise TimeoutError()
     finally:
@@ -48,17 +53,21 @@ if __name__ == "__main__":
     Gst.init(None)
     with TemporaryDirectory() as temp:
         path = Path(temp) / "reference.wav"
-        original = array("h", [round(32767 * .98 * sin(2 * pi * 947 * i / 48000)) for i in range(48000)])
-        with wave.open(str(path), "wb") as out:
-            out.setparams((1, 2, 48000, 0, "NONE", ""))
-            out.writeframes(original.tobytes())
-        for mode, preamp, eq in [("", 0, 0), ("track", 6, 0), ("track", 6, 6), ("album", 6, 6),
-                                 ("track", -9, 6), ("album", -9, 6)]:
-            pcm = capture(path, mode, preamp, eq)
-            assert len(pcm) == len(original)
-            if not mode:
-                assert pcm == original
-            clipped = sum(v in (-32768, 32767) for v in pcm)
-            if preamp < 0:
-                assert clipped == 0
-            print(mode or "flat", preamp, eq, max(map(abs, pcm)), clipped)
+        for frequency, index in [(119, 2), (947, 5), (3770, 7)]:
+            original = array("h", [round(32767 * .98 * sin(2 * pi * frequency * i / 48000)) for i in range(48000)])
+            with wave.open(str(path), "wb") as out:
+                out.setparams((1, 2, 48000, 0, "NONE", ""))
+                out.writeframes(original.tobytes())
+            for mode, preamp, eq in [("", 0, 0), ("track", 6, 0), ("track", 6, 6), ("album", 6, 6),
+                                     ("track", -9, 6), ("album", -9, 6)]:
+                for protect in (False, True):
+                    pcm, peak = capture(path, mode, preamp, eq, index, protect)
+                    assert len(pcm) == len(original)
+                    if not mode:
+                        assert pcm == original
+                    clipped = sum(v in (-32768, 32767) for v in pcm)
+                    if protect or preamp < 0:
+                        assert clipped == 0
+                    if clipped:
+                        assert peak >= -.001
+                    print(frequency, mode or "flat", preamp, eq, protect, max(map(abs, pcm)), clipped, round(peak, 3))

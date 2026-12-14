@@ -1557,6 +1557,45 @@ def spectrum_levels(values):
                  for i, peak in enumerate(peaks))
 
 
+class AudioTrace(QWidget):
+    """Most recent frame only. No timer or interpolation."""
+    def __init__(self, mode, colors):
+        super().__init__()
+        self.mode = mode
+        self.accent = QColor(colors["accent"])
+        self.base = QColor(colors["line"])
+        self.values = ()
+
+    def update_levels(self, values):
+        if self.values != values:
+            self.values = values
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width()-4, self.height()-4
+        painter.translate(2, 2)
+        if self.mode == "vu":
+            for i, value in enumerate((self.values or (-80, -80))[:2]):
+                height = h / 2 - 5
+                y = i * h / 2 + 2
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self.base)
+                painter.drawRoundedRect(QRectF(0, y, w, height), height/2, height/2)
+                width = w * min(1., max(0., (value+60)/60))
+                painter.setBrush(self.accent)
+                radius = full_radius(width, height)
+                painter.drawRoundedRect(QRectF(0, y, width, height), radius, radius)
+        else:
+            painter.setPen(self.base)
+            painter.drawLine(0, int(h/2), w, int(h/2))
+            if len(self.values) > 1:
+                painter.setPen(QPen(self.accent, 1.5))
+                painter.drawPolyline(QPolygonF([QPointF(i*w/(len(self.values)-1), (1-value)*h/2)
+                                               for i, value in enumerate(self.values)]))
+
+
 class Spectrum(QWidget):
     def __init__(self, accent, base, *, mirrored=False, motion_enabled=lambda: True):
         super().__init__()

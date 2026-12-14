@@ -5,7 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 from types import SimpleNamespace
 from urllib.parse import urlsplit, parse_qs
@@ -32,6 +32,8 @@ class Fixture(SimpleHTTPRequestHandler):
             key = parse_qs(target.query).get("id")
             if key not in (["0"], ["1"]):
                 return self.send_error(404)
+            if self.server.delay:
+                sleep(self.server.delay)
             self.path = "/" + key[0] + ".wav"
         super().do_GET()
 
@@ -55,6 +57,8 @@ def check(root, base, left, right, expected):
 
     sink.connect("new-sample", capture)
     engine = AudioEngine(sink)
+    ready = Event()
+    engine.wake_on_end(ready.set)
     try:
         for i, source in enumerate([left, right]):
             began = monotonic()
@@ -74,6 +78,7 @@ def check(root, base, left, right, expected):
             deadline = began + 8
             done = False
             while monotonic() < deadline and not done:
+                ready.clear()
                 for event, message in engine.poll():
                     if event == "error":
                         raise RuntimeError(message)
@@ -81,7 +86,8 @@ def check(root, base, left, right, expected):
                         done = True
                 if engine.buffering:
                     buffers.append(monotonic())
-                sleep(.003)
+                if not done:
+                    ready.wait(.003)
             assert done and len(chunks) > start
             calls.append(round((chunks[start][0]-began)*1000, 2))
             if i:
@@ -115,7 +121,12 @@ def run(folder):
         Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
         try:
+            server.delay = 0
             for left, right in (("cue", "cue"), ("server", "server"), ("local", "server"), ("server", "local")):
+                check(folder, base, left, right, a+b)
+            server.delay = .075
+            print("75 ms per stream request")
+            for left, right in (("local", "server"), ("server", "server"), ("server", "local")):
                 check(folder, base, left, right, a+b)
             b = noise(44100)
             write("1.wav", 44100, b)

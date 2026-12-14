@@ -49,7 +49,7 @@ NAV = (
     ("Genres", "genre"), ("Folders", "folder"), ("Explore", "explore"), ("Favorites", "heart"), ("Listening history", "history"),
 )
 DEFAULT_DSP = dict(replaygain=False, album_gain=False, bands=[0] * 10, preamp=0, balance=0,
-                   spectrum=False, spectrum_bands=32)
+                   spectrum=False, spectrum_bands=32, auto_headroom=False)
 QUEUE_PAGE_SIZE = 100
 
 
@@ -109,6 +109,7 @@ class MaintenanceThread(QThread):
 
 
 class Window(QMainWindow):
+    end_pending = Signal()
     custom_chrome = sys.platform == "win32"
 
     def __init__(self, catalog, engine):
@@ -230,6 +231,8 @@ class Window(QMainWindow):
         self.audio_timer = QTimer(self)
         self.audio_timer.timeout.connect(self.poll_audio)
         self.audio_timer.start(90)
+        self.end_pending.connect(self.poll_end, Qt.ConnectionType.QueuedConnection)
+        self.engine.wake_on_end(self.end_pending.emit)
         self.save_timer = QTimer(self)
         self.save_timer.timeout.connect(self.save_state)
         self.save_timer.start(5000)
@@ -1964,7 +1967,14 @@ class Window(QMainWindow):
             self.output_label = label(self.engine.signal_format() or self.text("Output format unavailable"), "mono")
             self.output_label.setWordWrap(True)
             inside.addWidget(self.output_label)
-            if self.dsp["spectrum"] and "spectrum" in self.engine.filters:
+            mode = self.settings.get("visual", "spectrum")
+            if self.dsp["spectrum"] and mode in ("vu", "scope"):
+                from .ui import AudioTrace
+                self.spectrum = AudioTrace(mode, self.colors())
+                self.spectrum.setAccessibleName(self.text("VU meters" if mode == "vu" else "Oscilloscope"))
+                self.spectrum.setFixedHeight(56)
+                inside.addWidget(self.spectrum)
+            elif self.dsp["spectrum"] and "spectrum" in self.engine.filters:
                 self.spectrum = Spectrum(self.colors()["accent"], self.colors()["line"], motion_enabled=self.motion_enabled)
                 self.spectrum.setAccessibleName(self.text("Spectrum analyzer"))
                 self.spectrum.setFixedHeight(56)
@@ -2327,6 +2337,10 @@ class Window(QMainWindow):
                 self.notify(self.text("Stoctave {version} is available in Settings → About.").format(
                     version=releases[0].version))
 
+    def poll_end(self):
+        if self.audio_timer.isActive() and not self.closing:
+            self.poll_audio()
+
     def poll_audio(self):
         self.poll_updates()
         live = self.current and self.current.live
@@ -2339,9 +2353,16 @@ class Window(QMainWindow):
             elif self.radio_start_by is not None and now >= self.radio_start_by:
                 self.radio_failed("The station did not start sending audio in time.")
         dock = self.settings.get("transport_spectrum", True) and self.transport_spectrum.isVisible()
-        analyzer = dock or (self.spectrum is not None and self.spectrum.isVisible())
+        visible = bool(self.spectrum and self.spectrum.isVisible() and self.is_playing and not self.isMinimized())
+        mode = getattr(self.spectrum, "mode", "spectrum")
+        analyzer = dock or (visible and mode == "spectrum")
+        if visible and mode == "scope":
+            self.spectrum.update_levels(self.engine.scope_samples())
         measuring = bool(self.is_playing and self.isVisible() and not self.isMinimized() and analyzer)
         self.engine.spectrum_messages(measuring)
+        popup = self.equalizer_popup
+        meter = bool(popup and popup.isVisible() and self.is_playing and not self.isMinimized())
+        self.engine.meter_messages(meter or (visible and mode == "vu"))
         for event, message in self.engine.poll():
             if event == "device-removed" and self.engine.device and message == self.engine.device:
                 self.recover_output()
@@ -2407,6 +2428,10 @@ class Window(QMainWindow):
                     self.update_inspector()
                     self.refresh_mode()
                     self.save_state()
+            elif event == "rms" and visible and mode == "vu":
+                self.spectrum.update_levels(message)
+            elif event == "peak" and meter:
+                popup.show_peak(max(message, default=-120))
             elif event == "spectrum":
                 if measuring:
                     self.update_spectrum(message if self.is_playing else ())
@@ -2787,7 +2812,7 @@ class Window(QMainWindow):
         self.volume_readout.setText(level)
 
     def processing_summary(self):
-        filters = {"rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
+        filters = {"reserve": "Automatic headroom", "rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
         processing = [self.text(filters[key]) for key in self.engine.filters if key in filters
                       and (key != "equalizer-10bands" or any(self.dsp["bands"]))]
         if self.volume < 100 or self.muted:
@@ -2797,11 +2822,12 @@ class Window(QMainWindow):
     def update_spectrum(self, levels):
         self.levels = levels
         self.transport_spectrum.update_levels(levels if self.settings.get("transport_spectrum", True) else ())
-        if getattr(self, "spectrum", None):
+        if getattr(self, "spectrum", None) and (not levels or isinstance(self.spectrum, Spectrum)):
             self.spectrum.update_levels(levels)
 
-    def output_dsp(self, dsp, transport_spectrum):
-        return dsp | {"spectrum": self.engine.supports("spectrum") and (dsp["spectrum"] or transport_spectrum)}
+    def output_dsp(self, dsp, transport_spectrum, visual=None):
+        show = dsp["spectrum"] and (visual or self.settings.get("visual", "spectrum")) == "spectrum"
+        return dsp | {"meter": True, "spectrum": self.engine.supports("spectrum") and (show or transport_spectrum)}
 
     def output_menu(self):
         menu = PlayerMenu(self)
@@ -4317,7 +4343,7 @@ class Window(QMainWindow):
         previous_device = self.settings.get("device", self.engine.device) or ""
         device_changed = device != previous_device
         old_output = self.output_dsp(self.dsp, self.settings.get("transport_spectrum", True))
-        new_output = self.output_dsp(dsp, updates.get("transport_spectrum", True))
+        new_output = self.output_dsp(dsp, updates.get("transport_spectrum", True), updates.get("visual"))
         dsp_changed = new_output != old_output
         buffer_changed = updates["buffer_ms"] != self.settings.get("buffer_ms", 0)
         if device_changed and not self.engine.choose_device(device):

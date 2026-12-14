@@ -330,6 +330,9 @@ class SettingsPage(QWidget):
         self.row(form, "", self.album_gain)
         self.preamp = self.spin(-20, 12, self.dsp["preamp"], " dB")
         self.row(form, "Preamp", self.preamp)
+        self.reserve = self.check("Automatic headroom", self.dsp.get("auto_headroom", False))
+        self.reserve.setToolTip(self.t("Reduce gain before EQ by the sum of positive boosts plus 1 dB."))
+        self.row(form, "", self.reserve)
         self.balance = QSlider(Qt.Orientation.Horizontal)
         self.balance.setRange(-100, 100)
         self.balance.setValue(round(100 * self.dsp["balance"]))
@@ -337,12 +340,17 @@ class SettingsPage(QWidget):
         self.row(form, "Stereo balance", self.balance)
 
     def build_spectrum(self, content):
-        self.analyzer = self.check("Show spectrum in Now Playing", self.dsp["spectrum"])
+        self.analyzer = self.check("Show visualization in Now Playing", self.dsp["spectrum"])
         self.dock_analyzer = self.check("Show spectrum behind the track title", self.original.get("transport_spectrum", True))
-        for analyzer in (self.dock_analyzer, self.analyzer):
-            analyzer.setEnabled(self.host.engine.supports("spectrum"))
+        self.dock_analyzer.setEnabled(self.host.engine.supports("spectrum"))
+        modes = [("Spectrum", "spectrum"), ("VU meters", "vu"), ("Oscilloscope", "scope")]
+        self.visual = self.combo(modes, self.original.get("visual", "spectrum"))
+        self.visual.setEnabled(self.analyzer.isChecked())
+        self.analyzer.toggled.connect(self.visual.setEnabled)
+        self.visual.setToolTip(self.t("Oscilloscope uses the latest PCM buffer if the output exposes it."))
         content.addWidget(self.dock_analyzer)
         content.addWidget(self.analyzer)
+        self.row(self.form(content), "Visualization", self.visual)
         bands = (("Minimal · 16 bands", 16), ("Classic · 32 bands", 32), ("Detailed · 64 bands", 64))
         self.spectrum_size = self.combo(bands, self.dsp["spectrum_bands"])
         def update_spectrum_size():
@@ -546,7 +554,7 @@ class SettingsPage(QWidget):
             self.show_error("Settings were unchanged because a keyboard shortcut is invalid or duplicated.")
             return
         dsp = dict(replaygain=self.gain.isChecked(), album_gain=self.album_gain.isChecked(),
-                   bands=self.host.dsp["bands"], preamp=self.preamp.value(),
+                   bands=self.host.dsp["bands"], preamp=self.preamp.value(), auto_headroom=self.reserve.isChecked(),
                    balance=self.balance.value() / 100, spectrum=self.analyzer.isChecked(),
                    spectrum_bands=self.spectrum_size.currentData())
         hidden = [item.data(Qt.ItemDataRole.UserRole) for i in range(self.navigation.count())
@@ -556,7 +564,7 @@ class SettingsPage(QWidget):
                        always_on_top=self.always_on_top.isChecked(), tray=self.tray.isChecked(),
                        notifications=self.notifications.isChecked(),
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
-                       waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
+                       waveform=self.waveform.isChecked(), visual=self.visual.currentData(), transport_spectrum=self.dock_analyzer.isChecked(),
                        buffer_ms=self.buffer.value(), shortcuts=overrides, queue_covers=self.queue_covers.isChecked(),
                        radio_minutes=self.radio_minutes.value(), offline=self.offline.isChecked(),
                        auto_update=self.auto_update.isChecked(), metadata_miss_days=self.metadata_miss_days.value())
