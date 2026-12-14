@@ -25,7 +25,7 @@ def fetch(host, provider, action, *, timeout=15, message=None):
     def work():
         try:
             results.put((action(canceled), None))
-        except (LookupError, OSError, ValueError) as exc:
+        except (LookupError, OSError, ValueError, DatabaseError) as exc:
             results.put((None, str(exc)))
 
     dialog = QProgressDialog(host.text(message or "Looking up on {provider}…").format(provider=provider),
@@ -133,6 +133,7 @@ def online_menu(host, anchor, track, album=None):
 
     menu = PlayerMenu(host)
     menu.addAction(host.text("Look up details…"), lambda: lookup(host, track, album, "details"))
+    menu.addAction(host.text("Edit MusicBrainz search…"), lambda: edit_search(host, track, album))
     menu.addAction(host.text("Retry MusicBrainz lookup…"), lambda: lookup(host, track, album, "details", retry=True))
     menu.addAction(host.text("Find cover…"), lambda: lookup(host, track, album, "cover"))
     if album is None:
@@ -194,7 +195,50 @@ def identify_file(host, track):
         lookup(host, track, None, "details", identified=options[selected][0])
 
 
-def lookup(host, track, album, kind, *, retry=False, identified=None):
+def edit_search(host, track, album):
+    from dataclasses import replace
+    from PySide6.QtWidgets import QFormLayout, QLineEdit
+
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Edit MusicBrainz search"))
+    form = QFormLayout(dialog)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    fields = {}
+    for key, caption in (("title", "Title"), ("artist", "Artist"), ("album", "Album")):
+        field = QLineEdit(getattr(track, key))
+        field.setMaxLength(150)
+        fields[key] = field
+        form.addRow(host.text(caption), field)
+    recording = QLineEdit()
+    recording.setMaxLength(100)
+    form.addRow(host.text("Recording URL or ID (optional)"), recording)
+    hint = label(host.text("Search terms only. Review changes before applying them."), "muted")
+    hint.setWordWrap(True)
+    form.addRow(hint)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
+    submit.setText(host.text("Search"))
+
+    def update_fields():
+        direct = bool(recording.text().strip())
+        for field in fields.values():
+            field.setEnabled(not direct)
+        submit.setEnabled(direct or bool(fields["title"].text().strip()))
+
+    update_fields()
+    fields["title"].textChanged.connect(update_fields)
+    recording.textChanged.connect(update_fields)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    dialog.resize(min(500, host.screen().availableGeometry().width() - 32), dialog.sizeHint().height())
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        terms = replace(track, **{key: field.text().strip() for key, field in fields.items()})
+        lookup(host, track, album, "details", retry=True, terms=terms, identified=recording.text().strip())
+    dialog.deleteLater()
+
+
+def lookup(host, track, album, kind, *, retry=False, identified=None, terms=None):
     from hashlib import sha256
 
     client = online_client(host)
@@ -205,7 +249,8 @@ def lookup(host, track, album, kind, *, retry=False, identified=None):
     pick = None
     if kind != "cover" or not release:
         days = host.settings.get("metadata_miss_days", 30)
-        key = sha256(client.recording_url(track).encode()).hexdigest()
+        search = terms or track
+        key = sha256(client.recording_url(search).encode()).hexdigest()
 
         def recordings(stop):
             if identified:
@@ -214,11 +259,14 @@ def lookup(host, track, album, kind, *, retry=False, identified=None):
                 host.db.write("DELETE FROM musicbrainz_misses WHERE query=?", (key,))
             elif days and host.db.musicbrainz_miss(key):
                 raise LookupError("MusicBrainz recently returned no matches. Use Retry MusicBrainz lookup to check again.")
-            return client.recordings(track, stop, cache=not retry,
+            return client.recordings(search, stop, cache=not retry,
                                      confirmed_miss=(lambda: host.db.remember_musicbrainz_miss(key, days)) if days else None)
 
-        matches = fetch(host, "MusicBrainz", recordings)
+        matches = fetch(host, "MusicBrainz", recordings, timeout=30)
         if matches is None:
+            return
+        if not matches:
+            host.notify("No MusicBrainz match. Try Edit MusicBrainz search with a shorter title or artist.")
             return
         selected = choose(host, "Choose a MusicBrainz release", [caption for _, caption, _ in matches])
         if selected is None:

@@ -68,6 +68,8 @@ def diagnostics(host, parent):
     profiles = host.db.music_servers()
     for i, profile in enumerate(profiles, 1):
         targets.addItem(f"{host.text('Server')} {i} · {profile.name}")
+    targets.addItem("Audius")
+    targets.addItem("Radio Browser")
     layout.addWidget(targets)
     view = QPlainTextEdit()
     view.setReadOnly(True)
@@ -78,15 +80,22 @@ def diagnostics(host, parent):
 
     def check():
         index = targets.currentIndex()
-        if index:
+        if index == len(profiles) + 1:
+            fetch(host, "Audius", lambda stop: online_client(host).data(
+                "Audius", "https://api.audius.co/v1/tracks/search?query=audius&limit=1&app_name=Stoctave",
+                stop, cache=False))
+        elif index == len(profiles) + 2:
+            fetch(host, "Radio Browser", lambda stop: online_client(host).radio_data(
+                "/json/stations/search?limit=1&hidebroken=true", stop, cache=False), timeout=20)
+        elif index:
             profile = profiles[index - 1]
             client = server_session(host, profile)
             if client:
                 fetch(host, "Music server", lambda stop: client.request("ping", stop))
         else:
-            fetch(host, "MusicBrainz", lambda stop: online_client(host).request(
+            fetch(host, "MusicBrainz", lambda stop: online_client(host).data(
                 "MusicBrainz", "https://musicbrainz.org/ws/2/recording?query=recording%3Amusic&limit=1&fmt=json",
-                stop, cache=False))
+                stop, cache=False), timeout=30)
         refresh()
 
     refresh()

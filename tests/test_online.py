@@ -15,8 +15,9 @@ from threading import Event, Thread
 from email.message import Message
 from ssl import SSLContext, PROTOCOL_TLS_SERVER
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from stoctave.library import Catalog
 from stoctave.lyrics import read_lyrics_file
@@ -50,6 +51,76 @@ class OnlineTests(unittest.TestCase):
         self.assertIn("Stoctave/", sent.headers["User-agent"])
         self.assertEqual(client.recordings(track, Event()), choices)
         self.assertEqual(opener.call_count, 1)
+
+    def test_musicbrainz_broadens_once_and_retry_clears_stale_results(self):
+        track = SimpleNamespace(title="01 - Song (2024 Remaster)", artist="Artist", album="Album", duration=0)
+        hit = json.dumps({"recordings": [{"title": "Song", "releases": [{"id": RELEASE, "title": "Album"}]}]}).encode()
+        opener = Mock(side_effect=[io.BytesIO(b'{"recordings":[]}'), io.BytesIO(hit), io.BytesIO(hit)])
+        client = OnlineClient(opener)
+        stop = Mock(is_set=lambda: False, wait=lambda delay: False)
+        miss = Mock()
+        self.assertEqual(client.recordings(track, stop, confirmed_miss=miss)[0][0], RELEASE)
+        miss.assert_not_called()
+        self.assertEqual(parse_qs(urlsplit(opener.call_args.args[0].full_url).query)["query"],
+                         ['recording:"Song" AND artist:"Artist"'])
+        self.assertIsNone(client.cached(client.recording_url(track)))
+        client.remember(client.recording_url(track), b'{"recordings":[]}')
+        self.assertEqual(client.recordings(track, stop, cache=False)[0][0], RELEASE)
+        self.assertIsNone(client.cached(client.recording_url(track)))
+        self.assertIsNone(client.cached(client.recording_url(track, broad=True)))
+        self.assertEqual(opener.call_count, 3)
+
+    def test_musicbrainz_backoff_recovers_without_remembering_a_miss(self):
+        track = SimpleNamespace(title="Song", artist="", album="", duration=0)
+        reply = {"recordings": [{"title": "Song", "releases": [{"id": RELEASE}]}]}
+        busy = [HTTPError("https://musicbrainz.org", 503, "Busy", Message(), io.BytesIO()) for _ in range(2)]
+        client = OnlineClient(Mock(side_effect=[*busy, io.BytesIO(json.dumps(reply).encode())]))
+        stop = Mock(is_set=lambda: False)
+        stop.wait.return_value = False
+        miss = Mock()
+        with patch("stoctave.online.monotonic", return_value=100):
+            self.assertEqual(client.recordings(track, stop, confirmed_miss=miss)[0][0], RELEASE)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [0, 2.5, 5])
+        miss.assert_not_called()
+
+    def test_musicbrainz_recording_link_uses_only_the_recording_endpoint(self):
+        track = SimpleNamespace(title="", album="", duration=0)
+        opener = Mock(return_value=io.BytesIO(json.dumps({"id": RECORDING, "releases": [{"id": RELEASE}]}).encode()))
+        client = OnlineClient(opener)
+        with self.assertRaises(LookupError):
+            client.recording_releases("https://example.org/recording/" + RECORDING, track, Event())
+        matches = client.recording_releases("https://musicbrainz.org/recording/" + RECORDING, track, Event())
+        self.assertEqual(matches[0][0], RELEASE)
+        opener.assert_called_once()
+        self.assertEqual(urlsplit(opener.call_args.args[0].full_url).path, "/ws/2/recording/" + RECORDING)
+
+    def test_audius_retries_range_rejection_and_validates_media(self):
+        from stoctave.audius import Audius, media_url
+        response = io.BytesIO()
+        response.headers = Message()
+        response.headers["Content-Type"] = "audio/mpeg"
+        response.geturl = lambda: "https://media.example/track"
+        opener = Mock(side_effect=[HTTPError("https://media.example", 416, "", Message(), io.BytesIO()), response])
+        self.assertEqual(Audius.resolve("abc123", opener), "https://media.example/track")
+        self.assertTrue(response.closed)
+        self.assertEqual([call.args[0].get_header("Range") for call in opener.call_args_list], ["bytes=0-0", None])
+        for url in ("http://example.org/x", "https://name@example.org/x", "https://example.org:bad/x"):
+            with self.assertRaises(LookupError):
+                media_url(url)
+        for code in (403, 429):
+            opener = Mock(side_effect=HTTPError("https://media.example", code, "", Message(), io.BytesIO()))
+            with self.assertRaises(LookupError):
+                Audius.resolve("abc123", opener)
+            opener.assert_called_once()
+
+    def test_audius_accepts_large_search_page_with_a_bound(self):
+        from stoctave.audius import Audius
+        payload = {"data": [{"title": "Track", "id": "abc123", "description": "x" * 1_048_576}]}
+        opener = Mock(return_value=io.BytesIO(json.dumps(payload).encode()))
+        self.assertEqual(Audius(OnlineClient(opener)).browse(Event(), "Search", query="Track")[0]["id"], "abc123")
+        opener = Mock(return_value=io.BytesIO(b"x" * 4_194_305))
+        with self.assertRaisesRegex(LookupError, "more data"):
+            Audius(OnlineClient(opener)).browse(Event(), "Search", query="Track")
 
     def test_musicbrainz_caches_only_confirmed_no_matches_and_expires_them(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -236,6 +307,9 @@ class RadioTransportTests(unittest.TestCase):
                                 "-c:a", codec, "-f", container, str(path)], check=True)
                 fixtures["/" + extension] = content, path.read_bytes()
 
+        fixtures["/icy"] = fixtures["/plain"] = fixtures["/mp3"]
+        requested = {}
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path not in fixtures:
@@ -244,6 +318,12 @@ class RadioTransportTests(unittest.TestCase):
                 media, data = fixtures[self.path]
                 self.send_response(200)
                 self.send_header("Content-Type", media)
+                requested[self.path] = self.headers.get("Icy-MetaData")
+                if self.path in ("/icy", "/plain") and requested[self.path] == "1":
+                    self.send_header("icy-metaint", "1024")
+                    tag = bytes([2]) + b"StreamTitle='Test radio';".ljust(32, b"\0")
+                    data = b"".join(data[i:i+1024] + (tag if i+1024 <= len(data) else b"")
+                                    for i in range(0, len(data), 1024))
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -264,13 +344,26 @@ class RadioTransportTests(unittest.TestCase):
                         sink.connect("handoff", lambda _, data, _pad: frames.append(data.get_size()))
                         engine = AudioEngine(sink)
                         try:
-                            self.assertTrue(engine.load_stream(f"http://127.0.0.1:{server.server_port}{path}"))
+                            if path == "/icy":
+                                self.assertTrue(engine.supports("icydemux"))
+                            supports = engine.supports
+                            with patch.object(engine, "supports", side_effect=lambda name:
+                                              False if name == "icydemux" and path == "/plain" else supports(name)):
+                                self.assertTrue(engine.load_stream(f"http://127.0.0.1:{server.server_port}{path}"))
                             end = time.monotonic() + 8
                             events = []
-                            while time.monotonic() < end and not frames:
+                            def tagged():
+                                return any(kind == "radio-tags" and tags[0] == "Test radio" for kind, tags in events)
+
+                            while time.monotonic() < end and (not frames or path == "/icy" and not tagged()):
                                 events.extend(engine.poll())
                                 time.sleep(.025)
                             self.assertTrue(frames, events)
+                            if path == "/icy":
+                                self.assertEqual(requested[path], "1")
+                                self.assertTrue(tagged(), events)
+                            if path == "/plain":
+                                self.assertNotEqual(requested[path], "1")
                             self.assertFalse([event for event in events if event[0] in ("error", "radio-error")])
                             self.assertTrue(engine.live)
                         finally:
@@ -346,9 +439,6 @@ class RadioTransportTests(unittest.TestCase):
 
 class ProviderCooldownTests(unittest.TestCase):
     def test_musicbrainz_retries_a_short_retry_after_once(self):
-        from urllib.error import HTTPError
-        from email.message import Message
-
         headers = Message()
         headers["Retry-After"] = "1"
         problem = HTTPError("https://musicbrainz.org/ws/2/recording", 503, "Busy", headers, io.BytesIO())
@@ -360,9 +450,6 @@ class ProviderCooldownTests(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - started, 1)
 
     def test_musicbrainz_reuses_the_server_cooldown_and_does_not_retry_early(self):
-        from urllib.error import HTTPError
-        from email.message import Message
-
         headers = Message()
         headers["Retry-After"] = "120"
         url = "https://musicbrainz.org/ws/2/recording"

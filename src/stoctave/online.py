@@ -5,6 +5,7 @@ import json
 import re
 from collections import OrderedDict
 from email.utils import parsedate_to_datetime
+from math import ceil
 from threading import Lock
 from ssl import SSLCertVerificationError
 from time import monotonic, time
@@ -90,6 +91,11 @@ class OnlineClient:
                 self.cache_size -= len(payload)
         return None
 
+    def forget(self, url):
+        with self.cache_lock:
+            if old := self.cache.pop(url, None):
+                self.cache_size -= len(old[1])
+
     def remember(self, url, payload):
         with self.cache_lock:
             self.cache[url] = monotonic() + 600, payload
@@ -101,7 +107,8 @@ class OnlineClient:
     def request(self, provider, url, canceled, *, limit=1_048_576, cache=True, body=None):
         connectivity.require_network()
         cache = cache and body is None
-        deadline = monotonic() + 15
+        music = provider == "MusicBrainz"
+        deadline = monotonic() + (22 if music else 15)
         lock = self.locks[provider]
         while not canceled.is_set() and monotonic() < deadline:
             if lock.acquire(timeout=.05):
@@ -114,11 +121,12 @@ class OnlineClient:
             accept = "image/*" if provider == "Cover Art Archive" else "application/json"
             request = Request(url, data=body, headers={"User-Agent": APP_AGENT, "Accept": accept})
             request_timeout = 7 if provider in ("Audius", "Radio Browser") else 5
-            for attempt in range(2):
+            attempts = 3 if music else 2
+            for attempt in range(attempts):
                 now = monotonic()
                 delay = max(0, self.not_before.get(provider, 0) - now)
-                if now + delay >= deadline:
-                    raise LookupError(f"{provider} asked the player to wait before trying again.")
+                if now + delay >= deadline or (music and delay > 8):
+                    raise LookupError(f"{provider} asked the player to wait. Try again in {ceil(delay)} seconds.")
                 if canceled.wait(delay):
                     raise LookupError("Lookup canceled.")
                 self.not_before[provider] = monotonic() + INTERVAL[provider]
@@ -128,11 +136,21 @@ class OnlineClient:
                 except HTTPError as error:
                     with error:
                         if error.code in (429, 503):
-                            delay = max(INTERVAL[provider], retry_delay(error.headers.get("Retry-After"), provider))
+                            header = error.headers.get("Retry-After")
+                            delay = max(INTERVAL[provider], retry_delay(header, provider))
+                            if music and not header:
+                                delay *= 2 ** attempt
+                            connectivity.results[provider] = f"HTTP {error.code} · temporary refusal"
                             self.not_before[provider] = monotonic() + delay
-                            if attempt == 0 and delay <= 3 and self.not_before[provider] < deadline:
+                            if (attempt + 1 < attempts and delay <= (8 if music else 3)
+                                    and self.not_before[provider] + 1 < deadline):
                                 continue
+                            if music:
+                                reason = "rate limited" if error.code == 429 else "temporarily unavailable"
+                                raise LookupError(f"MusicBrainz is busy (HTTP {error.code}, {reason}). "
+                                                  f"Try again in {ceil(delay)} seconds. The search did not finish.") from None
                             raise LookupError(f"{provider} is busy. Try again later.") from None
+                        connectivity.results[provider] = f"HTTP {error.code}"
                         if error.code == 404:
                             raise LookupError(f"{provider} has no result for this selection.") from None
                         raise LookupError(f"{provider} returned HTTP {error.code}.") from None
@@ -160,34 +178,64 @@ class OnlineClient:
                     raise LookupError("The provider returned more data than the player can preview.")
         raise LookupError("Lookup canceled or timed out.")
 
-    def data(self, provider, url, canceled, *, cache=True, body=None):
+    def data(self, provider, url, canceled, *, cache=True, body=None, limit=1_048_576):
         try:
-            return json.loads(self.request(provider, url, canceled, cache=cache, body=body))
+            return json.loads(self.request(provider, url, canceled, cache=cache, body=body, limit=limit))
         except (UnicodeError, json.JSONDecodeError):
+            self.forget(url)
+            connectivity.results[provider] = "Unreadable response"
             raise LookupError(f"{provider} returned an unreadable result.") from None
 
     @staticmethod
-    def recording_url(track):
+    def recording_url(track, *, broad=False):
         def literal(value):
             return '"' + re.sub(r'([\\"])', r'\\\1', value[:150]) + '"'
 
-        query = "recording:" + literal(track.title)
-        if track.artist:
-            query += " AND artist:" + literal(track.artist.replace(" · ", " "))
-        if track.album:
-            query += " OR (recording:" + literal(track.title) + " AND release:" + literal(track.album) + ")"
-        return "https://musicbrainz.org/ws/2/recording/?" + urlencode({"query": query, "limit": 12, "fmt": "json"})
+        title = track.title.strip()
+        if broad:
+            # Strip common filenames and edition suffixes only on a second pass.
+            cleaned = re.sub(r"^\s*(?:\d{1,2}[-.])?\d{1,3}[ ._-]+", "", title)
+            cleaned = re.sub(r"\s*(?:[([]|[-–—]\s+)(?:\d{4}\s+)?(?:re-?master|feat\.|ft\.|radio edit|deluxe).*",
+                             "", cleaned, flags=re.I).strip()
+            title = cleaned or title
+        query = "recording:" + literal(title)
+        artist = track.artist.strip()
+        if broad:
+            artist = artist.split(" · ")[0]
+        if artist:
+            query += " AND artist:" + literal(artist.replace(" · ", " "))
+        if track.album and not broad and artist:
+            query = f"({query}) OR (recording:{literal(title)} AND release:{literal(track.album)})"
+        return "https://musicbrainz.org/ws/2/recording?" + urlencode({"query": query, "limit": 12, "fmt": "json"})
 
     def recordings(self, track, canceled, *, cache=True, confirmed_miss=None):
-        data = self.data("MusicBrainz", self.recording_url(track), canceled, cache=cache)
-        if not isinstance(data, dict) or not isinstance(data.get("recordings"), list):
-            raise LookupError("MusicBrainz did not return a recording list.")
-        if not data["recordings"] and confirmed_miss is not None and not canceled.is_set():
+        if not track.title.strip():
+            raise LookupError("Enter a title with Edit MusicBrainz search.")
+        urls = dict.fromkeys(self.recording_url(track, broad=wide) for wide in (False, True))
+        if not cache:
+            for url in urls:
+                self.forget(url)
+        found = False
+        for url in urls:
+            data = self.data("MusicBrainz", url, canceled, cache=cache)
+            if not isinstance(data, dict) or not isinstance(data.get("recordings"), list):
+                self.forget(url)
+                raise LookupError("MusicBrainz did not return a recording list.")
+            if choices := recording_choices(data, track):
+                return choices
+            self.forget(url)  # Only the opt-in, expiring database entry remembers misses.
+            found |= bool(data["recordings"])
+        if found:
+            raise LookupError("MusicBrainz found recordings without a usable release. Try Edit MusicBrainz search.")
+        if confirmed_miss is not None and not canceled.is_set():
             confirmed_miss()
-        return recording_choices(data, track)
+        return []
 
     def recording_releases(self, identity, track, canceled):
-        identity = str(UUID(identity))
+        try:
+            identity = str(UUID(identity.strip().removeprefix("https://musicbrainz.org/recording/").rstrip("/")))
+        except (ValueError, AttributeError):
+            raise LookupError("Enter a MusicBrainz recording URL or recording ID.") from None
         url = f"https://musicbrainz.org/ws/2/recording/{identity}?inc=artist-credits%2Breleases&fmt=json"
         data = self.data("MusicBrainz", url, canceled)
         return recording_choices({"recordings": [data]}, track)

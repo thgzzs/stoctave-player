@@ -64,6 +64,8 @@ class AudioEngine:
         self.pipeline.connect("element-setup", self.setup_output)
         self.pipeline.connect("source-setup", self.setup_stream_source)
         self.live = False
+        self.icy_metadata = False
+        self.radio_ready = False
         self.radio_http = 0
         self.remote = False
         self.remote_bitrate = 0
@@ -78,8 +80,7 @@ class AudioEngine:
     def setup_stream_source(self, pipeline, source):
         if self.live or self.remote:
             settings = [("timeout", 8), ("retries", 0), ("user-agent", "Stoctave music player")]
-            if self.live:
-                settings.append(("iradio-mode", True))
+            settings.append(("iradio-mode", self.live and self.icy_metadata))
             if self.remote:
                 settings.append(("automatic-redirect", False))
             for name, value in settings:
@@ -184,11 +185,15 @@ class AudioEngine:
         self.remote_bitrate = 0
         self.buffering = False
         self.live = self.remote = self.remote_ready = self.remote_seekable = False
+        self.radio_ready = False
         self.radio_http = 0
         while self.bus.pop():
             pass
 
-    def load_stream(self, uri):
+    def load_stream(self, uri, *, metadata=True):
+        # ICY inserts metadata into the audio byte stream. Explicitly disable
+        # souphttpsrc's default request when the demuxer cannot be loaded.
+        self.icy_metadata = metadata and self.supports("icydemux")
         return self.load_network(uri, live=True)
 
     def load_network(self, uri, *, live=False, offset=0):
@@ -335,7 +340,12 @@ class AudioEngine:
                     events.append(("error", "The decoder could not seek to the CUE track boundary."))
                     break
                 self.pipeline.set_state(self.wanted)
-            elif kind == Gst.MessageType.ASYNC_DONE and self.live:
+            elif self.live and not self.radio_ready and (
+                    kind == Gst.MessageType.ASYNC_DONE or
+                    (kind == Gst.MessageType.STATE_CHANGED and message.src == self.pipeline
+                     and message.parse_state_changed()[1] == Gst.State.PLAYING)):
+                # A live pipeline can start without an asynchronous preroll.
+                self.radio_ready = True
                 events.append(("radio-ready", None))
             elif self.remote and kind in (Gst.MessageType.DURATION_CHANGED, Gst.MessageType.ASYNC_DONE):
                 if self.remote_ready:

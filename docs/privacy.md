@@ -10,7 +10,7 @@ The player stops the current internet or server stream, drops pending resolution
 
 Local files, CUE ranges, cached details, local recommendations, lyrics and queue edits work offline. A failed entry stays available for retry. Choose Next to skip it or **Play local copy** to review available files yourself. Re-enable networking, apply changes and resume the stream when ready.
 
-Open **Connection checks** to check MusicBrainz with a fixed public query or ping one configured server. A successful public check describes that provider only. A server can be reachable yet reject your sign-in. Check its address and availability on a connection failure, sign in again for authentication errors and choose another operation if the server lacks a feature. Unknown means the operation has no result yet. The text area uses numbered servers and fixed status messages. Copy that text for support. The selector above it can show a private profile name, so avoid sharing your entire screen.
+Open **Connection checks** to check MusicBrainz, Audius or Radio Browser with a fixed public query or ping one configured server. A successful public check confirms a reply from that directory. An individual stream can still be offline. A server can be reachable yet reject your sign-in. Check its address and availability on a connection failure, sign in again for authentication errors and choose another operation if the server lacks a feature. Unknown means the operation has no result yet. The text area uses numbered servers and fixed status messages. Copy that text for support. The selector above it can show a private profile name, so avoid sharing your entire screen.
 
 ![Connection report with an untested server](stoctave-connections.webp)
 

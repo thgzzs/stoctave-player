@@ -2219,6 +2219,7 @@ class Window(QMainWindow):
             self.radio_timer = sources.RadioTimer(self.settings.get("radio_minutes", 0))
             self.radio_retries = self.radio_index = 0
             self.radio_rechecked = self.radio_probe = False
+            self.radio_metadata = True
             self.radio_tried.clear()
             self.radio_discovery_id, alternate = self.db.station_links(key)
             self.radio_urls = sources.station_addresses(track, alternate)
@@ -3198,6 +3199,11 @@ class Window(QMainWindow):
         inspect = self.radio_probe
         self.radio_probe = False
         tried = self.radio_tried.copy()
+        if inspect and self.radio_metadata:
+            # An extensionless address may be a playlist or a direct stream.
+            # Allow the same direct URL once without ICY framing.
+            tried.discard(url)
+            self.radio_metadata = False
         if refresh:
             self.radio_rechecked = True
 
@@ -3227,7 +3233,8 @@ class Window(QMainWindow):
 
     def play_radio_url(self, url):
         self.radio_tried.add(url)
-        if not self.engine.load_stream(url):
+        self.radio_start_by = time.monotonic() + 14
+        if not self.engine.load_stream(url, metadata=self.radio_metadata):
             self.radio_failed("The station could not start.")
 
     def radio_failed(self, reason, permanent=False, probe=False):
@@ -3241,6 +3248,9 @@ class Window(QMainWindow):
                 self.radio_index += 1
             elif probe:
                 self.radio_probe = True
+            else:
+                # Some relays advertise malformed ICY or reject metadata requests.
+                self.radio_metadata = False
             self.radio_retry_at = time.monotonic() + (1, 3)[self.radio_retries]
             self.radio_retries += 1
             self.notify("Trying another stream address…" if has_alternate or refresh or probe

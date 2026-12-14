@@ -5,6 +5,17 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Recording URL or ID (optional)": "URL ou ID da gravação (opcional)",
+    "Enter a MusicBrainz recording URL or recording ID.": "Informe a URL ou o ID da gravação no MusicBrainz.",
+    "For Zeno, paste the direct audio link from stream.zeno.fm.": "Para a Zeno, cole o link direto do áudio de stream.zeno.fm.",
+    "Edit MusicBrainz search…": "Editar busca no MusicBrainz…",
+    "Edit MusicBrainz search": "Editar busca no MusicBrainz",
+    "Search terms only. Review changes before applying them.": "Apenas termos da busca. Revise as alterações antes de aplicá-las.",
+    "No MusicBrainz match. Try Edit MusicBrainz search with a shorter title or artist.":
+        "Nenhum resultado. Edite a busca no MusicBrainz com um título ou nome de artista mais curto.",
+    "MusicBrainz found recordings without a usable release. Try Edit MusicBrainz search.":
+        "O MusicBrainz encontrou gravações sem uma edição válida. Tente editar a busca.",
+    "Enter a title with Edit MusicBrainz search.": "Edite a busca no MusicBrainz e informe um título.",
     "Post-DSP peak": "Pico após DSP",
     "Possible clipping after DSP": "Possível saturação após DSP",
     "Automatic headroom": "Margem automática",

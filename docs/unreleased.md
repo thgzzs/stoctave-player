@@ -2,6 +2,10 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.12.1
+
+[Hotfix notes](release-0.12.1.md) cover Windows radio playback, MusicBrainz search and Audius stream compatibility.
+
 ## Stoctave 0.12.0
 
 [Release notes](release-0.12.0.md) · [Layout, audio, package and performance checks](verification-0.12.0.md)

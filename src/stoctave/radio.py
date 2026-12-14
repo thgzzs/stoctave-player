@@ -119,6 +119,9 @@ def ask_station(host, *, saved=False):
         host.notify(str(exc))
         return None
     name = urlsplit(url).hostname
+    if name in ("zeno.fm", "www.zeno.fm") and urlsplit(url).path.startswith("/radio/"):
+        host.notify("For Zeno, paste the direct audio link from stream.zeno.fm.")
+        return None
     if saved:
         value, accepted = QInputDialog.getText(host, host.text("Save station"), host.text("Station name"), text=name)
         if not accepted:
