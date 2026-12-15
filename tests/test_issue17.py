@@ -327,7 +327,7 @@ class PlayerChecks(unittest.TestCase):
             with self.subTest(scale=scale):
                 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(Path(__file__).parent),
                                 "-p", "test_issue17.py", "-k", "scaled_settings_controls"],
-                               env=dict(os.environ, QT_SCALE_FACTOR=scale, QT_QPA_PLATFORM="offscreen"),
+                               env=dict(os.environ, QT_SCALE_FACTOR=scale),
                                check=True, timeout=45)
 
     def test_extension_lifecycle_compatibility_and_offline(self):
