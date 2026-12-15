@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from .i18n import LANGUAGES
 from .identity import APP_NAME
 from .connectivity import open_link
-from .ui import (CheckBox, SettingsTabs, RADIUS_XL, RADIUS_TRANSPORT, ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
+from .ui import (CheckBox, CheckItemDelegate, SettingsTabs, RADIUS_XL, RADIUS_TRANSPORT, ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
                  stylesheet, theme_palette, widget_palette)
 
 SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
@@ -226,6 +226,8 @@ class SettingsPage(QWidget):
         self.section(content, "Navigation and presets")
         navigation_form = self.form(content)
         self.navigation = QListWidget()
+        self.navigation.setObjectName("navigationChoices")
+        self.navigation.setItemDelegate(CheckItemDelegate(self.navigation))
         self.navigation.setMaximumHeight(126)
         for page, _ in navigation[1:]:
             entry = QListWidgetItem(self.t("Discover" if page == "Explore" else page))

@@ -52,8 +52,50 @@ def plan(tracks, folder, template, fmt):
     return result
 
 
-def convert(binary, jobs, fmt, rate, quality, stopped, progress):
+def check_metadata(src, out, fmt):
+    """Compare readable tag values and the front cover before publishing."""
+    import base64
+    import mutagen
+    from mutagen.flac import Picture
+    from .library import ART_LIMIT, embedded_art
+    from .tags import TAG_ERRORS
+
+    def tags(path):
+        media = mutagen.File(path, easy=True)
+        if media is None:
+            raise ValueError("Unknown tags")
+        ignored = {"encoder", "encodedby", "encoding", "metadata_block_picture", "coverart", "coverartmime"}
+        return {k.casefold(): tuple(map(str, v)) for k, v in (media.tags or {}).items()
+                if k.casefold() not in ignored and not k.startswith("APIC") and isinstance(v, (list, tuple))}
+
+    try:
+        before = tags(src)
+        after = tags(out)
+        missing = sorted(k for k, values in before.items() if after.get(k) != values)
+        art = embedded_art(src)
+    except TAG_ERRORS:
+        return ["metadata"]
+    if art:
+        # Ogg containers store the cover in a Vorbis comment instead of a video stream.
+        if fmt in ("Opus", "Vorbis") and len(art) <= ART_LIMIT and art.startswith((b"\xff\xd8", b"\x89PNG")):
+            picture = Picture()
+            picture.type = 3
+            picture.mime = "image/png" if art.startswith(b"\x89PNG") else "image/jpeg"
+            picture.data = art
+            media = mutagen.File(out)
+            media["metadata_block_picture"] = [base64.b64encode(picture.write()).decode("ascii")]
+            media.save()
+        try:
+            if embedded_art(out) != art:
+                missing.append("artwork")
+        except TAG_ERRORS:
+            missing.append("artwork")
+    return missing
+
+
+def convert(binary, jobs, fmt, rate, quality, stopped, progress, report=None):
     """Publish only complete output files. Never replace a destination, even after preview."""
+    from .tags import TAG_ERRORS
     _, codec, bitrates, covers = FORMATS[fmt]
     options = ["-ar", str(rate)] if rate else []
     if bitrates:
@@ -90,6 +132,9 @@ def convert(binary, jobs, fmt, rate, quality, stopped, progress):
                     break
                 if process.returncode or not out.is_file() or not out.stat().st_size:
                     raise ValueError("Encoder rejected this input or output setting.")
+                missing = check_metadata(src, out, fmt)
+                if stopped():
+                    break
                 # Prefer atomic publication. FAT volumes may not support hard links.
                 try:
                     os.link(out, dest)
@@ -108,9 +153,11 @@ def convert(binary, jobs, fmt, rate, quality, stopped, progress):
                             dest.unlink(missing_ok=True)
                             raise
                 done += 1
+                if missing and report is not None:
+                    report.append(f"{dest.name} — {', '.join(missing)}")
         except OSError as exc:
             errors.append(f"{src.name} — {exc.strerror or str(exc)}")
-        except ValueError as exc:
+        except TAG_ERRORS as exc:
             errors.append(f"{src.name} — {exc}")
         progress(i, len(jobs))
     return done, errors, stopped()
@@ -124,8 +171,9 @@ def show_converter(host, tracks):
     from .lookup import fetch
     t = host.text
     # Ignore empty/relative PATH entries (a music folder is not a tool install).
-    path = os.pathsep.join(d for d in os.get_exec_path() if Path(d).is_absolute())
-    binary = shutil.which("ffmpeg", path=path) if path else None
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    binary = next((tool for d in os.get_exec_path() if Path(d).is_absolute()
+                   and (tool := shutil.which(os.path.join(d, exe)))), None)
     formats = fetch(host, "FFmpeg", lambda stop: available(binary), message="Checking encoders…") if binary else []
     if formats is None:
         return
@@ -190,7 +238,7 @@ def show_converter(host, tracks):
 
     def change():
         name = fmt.currentText()
-        _, _, rates, covers = FORMATS[name]
+        _, _, rates, _ = FORMATS[name]
         sample.clear()
         if name != "Opus":
             sample.addItem(t("Original"), 0)
@@ -205,9 +253,8 @@ def show_converter(host, tracks):
         lines = [t("Lossy encoding reduces quality.")] if rates else []
         if name == "WAV":
             lines.append(t("WAV may omit album artist, custom fields and track totals."))
-        lines.append(t("Only compatible embedded tags transfer. Library edits and custom artwork stay local."))
-        if not covers:
             lines.append(t("This output does not copy artwork."))
+        lines.append(t("Only compatible embedded tags transfer. Library edits and custom artwork stay local."))
         note.setText(" ".join(lines))
         refresh()
 
@@ -229,15 +276,24 @@ def show_converter(host, tracks):
         return
     args = binary, jobs, fmt.currentText(), sample.currentData(), quality.currentData()
 
+    report = []
+
     def finish(result):
         count, errors, canceled = result
         status = t("Canceled") if canceled else t("Converted")
         host.notify(f"{status} · {count}/{len(jobs)}")
-        if errors:
+        if errors or report:
             box = QMessageBox(host)
             box.setWindowTitle(t("Convert audio"))
-            box.setText(t("Some files could not be converted."))
-            box.setDetailedText("\n".join(errors))
+            failed = t("Some files could not be converted.")
+            warning = t("Some tags or covers changed or could not be verified.")
+            box.setText(" ".join(text for text, items in ((failed, errors), (warning, report)) if items))
+            sections = []
+            if errors:
+                sections.append("\n".join([failed, *errors]))
+            if report:
+                sections.append("\n".join([warning, *report]))
+            box.setDetailedText("\n\n".join(sections))
             box.exec()
 
-    host.run_library_job(lambda stop, progress: convert(*args, stop, progress), t("Converting audio…"), finish)
+    host.run_library_job(lambda stop, progress: convert(*args, stop, progress, report), t("Converting audio…"), finish)

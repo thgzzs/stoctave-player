@@ -208,6 +208,7 @@ class PlayerChecks(unittest.TestCase):
         import subprocess
         from dataclasses import replace
         from stoctave.conversion import available, convert, plan, FORMATS
+        from stoctave.library import embedded_art
         from mutagen import File
         from mutagen.flac import Picture
 
@@ -237,13 +238,19 @@ class PlayerChecks(unittest.TestCase):
                 with self.subTest(fmt=fmt):
                     jobs = plan([track], self.root, "{title}-" + fmt, fmt)
                     quality = 192 if FORMATS[fmt][2] else 24
-                    result = convert(binary, jobs, fmt, 48000, quality, lambda: False, lambda *_: None)
+                    report = []
+                    result = convert(binary, jobs, fmt, 48000, quality, lambda: False, lambda *_: None, report)
                     self.assertEqual(result, (1, [], False))
                     out = jobs[0][1]
                     subprocess.run([binary, "-v", "error", "-xerror", "-i", str(out), "-map", "0:a:0",
                                     "-f", "null", "-"], check=True)
                     info = File(out)
                     self.assertAlmostEqual(info.info.length, 4, delta=.15)
+                    if fmt == "WAV":
+                        self.assertIn("artwork", report[0])
+                    else:
+                        self.assertEqual(embedded_art(out), picture.data)
+                        self.assertEqual(report, [])
                     if fmt == "FLAC":
                         self.assertEqual(info["title"], ["Song"])
                         self.assertEqual(info.pictures[0].data, picture.data)
@@ -258,7 +265,8 @@ class PlayerChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan([track, track], self.root, "duplicate", "FLAC")
         jobs = plan([track], self.root, "cancel", "FLAC")
-        result = convert(binary, jobs, "FLAC", 0, 16, Mock(side_effect=[False, True]), lambda *_: None)
+        stop = Mock(side_effect=[False, True, True])
+        result = convert(binary, jobs, "FLAC", 0, 16, stop, lambda *_: None)
         self.assertTrue(result[2])
         self.assertFalse(jobs[0][1].exists())
         self.assertFalse(list(self.root.glob(".stoctave-*")))

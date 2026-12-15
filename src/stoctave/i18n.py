@@ -17,6 +17,7 @@ PORTUGUESE = {
     "Lossy encoding reduces quality.": "A codificação com perdas reduz a qualidade.",
     "Only compatible embedded tags transfer. Library edits and custom artwork stay local.": "Somente as tags incorporadas compatíveis serão copiadas. Edições da biblioteca e capas personalizadas permanecem locais.",
     "This output does not copy artwork.": "Esta saída não copia a capa.",
+    "Some tags or covers changed or could not be verified.": "Algumas etiquetas ou capas mudaram ou não puderam ser verificadas.",
     "Some files could not be converted.": "Não foi possível converter alguns arquivos.",
     "Stream URL": "URL da transmissão",
     "Move down": "Mover para baixo",

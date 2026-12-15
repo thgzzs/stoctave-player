@@ -266,7 +266,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QTabBar QToolButton:disabled {{ color:{c['dim']}; }}
     QCheckBox {{ spacing:9px; }}
     QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:{RADIUS_XS}px; width:15px; height:15px; }}
-    QCheckBox::indicator:checked {{ background:{c['accent']}; border:1px solid {c['accent']}; }}
+    QListWidget#navigationChoices::indicator {{ background:transparent; border:none; width:16px; height:16px; }}
     QHeaderView {{ background:{c['panel']}; }}
     QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
     QTableView {{ background:{c['rail']}; alternate-background-color:{blend(c["rail"], c["panel"], .44).name()}; border:1px solid {soft_line}; border-radius:{RADIUS_LG}px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
@@ -626,26 +626,49 @@ class CheckBox(QCheckBox):
         self.initStyleOption(opt)
         rect = QRectF(self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self))
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        palette = control_palette(self)
-        if not self.isEnabled():
-            painter.setOpacity(.55)
-        if self.hasFocus():
-            painter.setPen(palette.highlight().color())
-            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
-        if self.checkState() == Qt.CheckState.Unchecked:
-            return
+        paint_check(painter, rect, self.checkState(), control_palette(self), self.isEnabled(), self.hasFocus())
+
+
+def paint_check(painter, rect, state, palette, enabled, focused):
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if not enabled:
+        painter.setOpacity(.55)
+    if focused:
+        painter.setPen(palette.highlight().color())
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
+    if state == Qt.CheckState.Unchecked:
+        painter.setPen(blend(palette.button().color(), palette.windowText().color(), .4))
+        painter.setBrush(palette.button())
+    else:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(palette.highlight())
-        painter.drawRoundedRect(rect, 4, 4)
+    painter.drawRoundedRect(rect, 4, 4)
+    if state != Qt.CheckState.Unchecked:
         painter.translate(rect.topLeft())
         painter.scale(rect.width()/16, rect.height()/16)
         painter.setPen(QPen(palette.highlightedText().color(), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        if self.checkState() == Qt.CheckState.PartiallyChecked:
+        if state == Qt.CheckState.PartiallyChecked:
             painter.drawLine(4, 8, 12, 8)
         else:
             painter.drawLine(4, 8, 7, 11)
             painter.drawLine(7, 11, 12, 5)
+    painter.restore()
+
+
+class CheckItemDelegate(QStyledItemDelegate):
+    """Keep native list selection and check hit testing, including Space."""
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget or self.parent()
+        rect = widget.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, widget)
+        super().paint(painter, option, index)
+        if rect.isValid():
+            paint_check(painter, QRectF(rect), opt.checkState, control_palette(widget),
+                        bool(opt.state & QStyle.StateFlag.State_Enabled),
+                        bool(opt.state & QStyle.StateFlag.State_HasFocus))
 
 
 class SettingsTabs(QTabBar):
