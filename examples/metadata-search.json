@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "example.bandcamp-search",
+  "revision": 1,
+  "name": "Bandcamp",
+  "kind": "metadata",
+  "endpoint": "https://bandcamp.com/search",
+  "parameter": "q"
+}

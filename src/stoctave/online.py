@@ -396,8 +396,10 @@ def lyric_choices(data, track):
         caption = " · ".join(part for part in (text_field(item.get("trackName")), text_field(item.get("artistName")),
                                                  album, f"{duration // 60}:{duration % 60:02d}" if duration else "") if part)
         if item.get("instrumental") is True:
-            caption += " · Instrumental"
-        score = (abs(duration * 1000 - track.duration) if duration and track.duration else 86_400_000,
+            caption = (caption + " · " if caption else "") + "Instrumental"
+        candidate = text_field(item.get("artistName")).casefold()
+        artist = track.artist.split(" · ")[0].casefold()
+        score = (bool(artist) and candidate != artist, abs(duration * 1000 - track.duration) if duration and track.duration else 86_400_000,
                  album.casefold() != track.album.casefold(), value != synced)
         results.append((score, caption, value))
     return [(caption, value) for _, caption, value in sorted(results, key=lambda item: item[0])[:8]]

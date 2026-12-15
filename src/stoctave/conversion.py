@@ -121,15 +121,29 @@ def show_converter(host, tracks):
                                    QLineEdit, QMessageBox, QPlainTextEdit)
     from .ui import ChoiceBox, button, label
     from .connectivity import open_link
+    from .lookup import fetch
     t = host.text
-    binary = shutil.which("ffmpeg", path=os.environ.get("PATH", ""))
-    formats = available(binary) if binary else []
+    # Ignore empty/relative PATH entries (a music folder is not a tool install).
+    path = os.pathsep.join(d for d in os.get_exec_path() if Path(d).is_absolute())
+    binary = shutil.which("ffmpeg", path=path) if path else None
+    formats = fetch(host, "FFmpeg", lambda stop: available(binary), message="Checking encoders…") if binary else []
+    if formats is None:
+        return
     if not formats:
         if QMessageBox.question(host, t("Convert audio"), t("FFmpeg is required. Open its download page?"),
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             open_link(host, "https://ffmpeg.org/download.html")
         return
+    if not tracks:
+        from types import SimpleNamespace
+        from .library import AUDIO
+        extensions = " ".join("*" + ext for ext in sorted(AUDIO))
+        paths, _ = QFileDialog.getOpenFileNames(host, t("Convert audio"), "", f"Audio ({extensions})")
+        if not paths:
+            return
+        tracks = [SimpleNamespace(path=path, streamed=False, cue_path="", title=Path(path).stem,
+                                  number=index, artist="", album="") for index, path in enumerate(paths, 1)]
     dialog = QDialog(host)
     dialog.setWindowTitle(t("Convert audio"))
     form = QFormLayout(dialog)
@@ -145,6 +159,7 @@ def show_converter(host, tracks):
     form.addRow(button(t("Output folder"), browse, style="flat"), output)
     template = QLineEdit("{file}")
     template.setMaxLength(160)
+    template.setAccessibleName(t("Name template"))
     form.addRow(t("Name template"), template)
     form.addRow(label("{file}   {number}   {artist}   {album}   {title}", "muted"))
     fmt, sample, quality = ChoiceBox(), ChoiceBox(), ChoiceBox()
@@ -188,6 +203,8 @@ def show_converter(host, tracks):
             quality.addItem(f"{value} kb/s" if rates else f"{value} bit", value)
         quality.setCurrentIndex(1)
         lines = [t("Lossy encoding reduces quality.")] if rates else []
+        if name == "WAV":
+            lines.append(t("WAV may omit album artist, custom fields and track totals."))
         lines.append(t("Only compatible embedded tags transfer. Library edits and custom artwork stay local."))
         if not covers:
             lines.append(t("This output does not copy artwork."))

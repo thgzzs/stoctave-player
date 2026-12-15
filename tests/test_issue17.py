@@ -311,6 +311,64 @@ class PlayerChecks(unittest.TestCase):
             title.show_keyboard_focus(True)
             self.assertFalse(title.grab().isNull())
 
+    def test_control_scale_matrix(self):
+        import os
+        import subprocess
+        import sys
+        for scale in ("1", "1.25", "1.5", "2"):
+            with self.subTest(scale=scale):
+                subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(Path(__file__).parent),
+                                "-p", "test_issue17.py", "-k", "scaled_settings_controls"],
+                               env=dict(os.environ, QT_SCALE_FACTOR=scale, QT_QPA_PLATFORM="offscreen"),
+                               check=True, timeout=45)
+
+    def test_extension_lifecycle_compatibility_and_offline(self):
+        from stoctave.extensions import KEY, installed, read_extension, change, search, validate
+        from PySide6.QtWidgets import QMessageBox
+
+        manifest = dict(api=1, id="example.search", name="Search", kind="metadata", revision=1,
+                        endpoint="https://search.example/find", parameter="q")
+        file = self.root / "extension.json"
+        file.write_text(json.dumps(manifest))
+        self.assertEqual(read_extension(file), manifest)
+        for bad in ({"api": 2}, {"api": True}, {"kind": "native"}, {"command": "run"},
+                    {"endpoint": "file:///music"}, {"endpoint": "https://user:pass@example.org/"},
+                    {"endpoint": "https://127.0.0.1/"}, {"parameter": "q&other"}):
+            with self.assertRaises(ValueError):
+                validate(manifest | bad)
+        file.write_bytes(bytes(4097))
+        with self.assertRaises(ValueError):
+            read_extension(file)
+        self.db.configure(KEY, [None, {"manifest": {"api": 9}}, []])
+        self.assertEqual(installed(self.db), {})
+        change(self.db, manifest, "install")
+        self.assertFalse(installed(self.db)[manifest["id"]][1])
+        window = self.window()
+        try:
+            with patch("stoctave.connectivity.open_link") as open_link, patch.object(
+                    QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes) as confirm:
+                search(window, manifest, self.remote)
+                confirm.assert_not_called()
+                change(self.db, manifest, "enable")
+                connectivity.set_offline(True)
+                search(window, manifest, self.remote)
+                confirm.assert_not_called()
+                connectivity.set_offline(False)
+                search(window, manifest, self.remote)
+                open_link.assert_called_once_with(window, "https://search.example/find?q=Sample+Test")
+                change(self.db, manifest, "disable")
+                search(window, manifest, self.remote)
+                confirm.assert_called_once()
+                updated = manifest | {"revision": 2}
+                change(self.db, updated, "install")
+                with self.assertRaises(ValueError):
+                    change(self.db, manifest, "install")
+                self.assertFalse(installed(self.db)[manifest["id"]][1])
+                change(self.db, updated, "remove")
+                self.assertEqual(installed(self.db), {})
+        finally:
+            window.quit_player()
+
     def test_window_shuffle_restore_and_play_next_offline(self):
         a, b, c, d = self.locals()
         self.db.configure("preferences", {"offline": True, "waveform": False})

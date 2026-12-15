@@ -8,13 +8,12 @@ from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
                                QListWidget, QListWidgetItem, QWidget)
 
-from .ui import CheckBox
 from .library import MusicServer
 from .lookup import InlineLookup, fetch
 from .navidrome import BROWSE_VIEWS, SERVER_PAGE, Subsonic, UnsupportedBrowse, remote_text, server_url
 from .online import LookupError
 from .server_credentials import password_for
-from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
+from .ui import CheckBox, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 def sign_in(host, profile=None):

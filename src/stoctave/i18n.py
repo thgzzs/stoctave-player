@@ -292,8 +292,16 @@ PORTUGUESE = {
         "Os campos selecionados substituem os detalhes locais. Os créditos do provedor serão mantidos.",
     "Open track page for downloads…": "Abrir página da faixa para downloads…",
     "Import downloaded audio…": "Importar áudio baixado…",
-    "No MusicBrainz match. Search Discogs in your browser?":
-        "Nenhum resultado no MusicBrainz. Buscar no Discogs pelo navegador?",
+    "Manage extensions…": "Gerenciar extensões…",
+    "Manage extensions": "Gerenciar extensões",
+    "Search another source": "Buscar em outra fonte",
+    "Open this search in your browser?": "Abrir esta busca no navegador?",
+    "Install or update…": "Instalar ou atualizar…",
+    "Enable / disable": "Ativar / desativar",
+    "Search extensions can open a browser with the artist and title after confirmation. "
+    "They cannot read files, passwords or audio.":
+        "Extensões de busca podem abrir o navegador com artista e título após confirmação. "
+        "Não têm acesso a arquivos, senhas ou áudio.",
     "Saved stations…": "Estações salvas…",
     "Find Internet radio…": "Buscar rádio online…",
     "Radio bookmarks…": "Músicas marcadas no rádio…",

@@ -10,12 +10,11 @@ from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QSize, Qt, Q
 from PySide6.QtGui import QImageReader, QPixmap
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QProgressDialog, QPlainTextEdit
 
-from .ui import CheckBox
 from .library import PAGE
 from .lyrics import load_lyrics, parse_lyrics
 from .online import LookupError, online_client
 from .tags import FIELDS, MULTIPLE, prepare_tags, validate_tags
-from .ui import button, label, stack
+from .ui import CheckBox, button, label, stack
 
 
 def fetch(host, provider, action, *, timeout=15, message=None):
@@ -146,6 +145,11 @@ def online_menu(host, anchor, track, album=None):
         elif track.server_id == "audius":
             menu.addAction(host.text("Open track page for downloads…"), lambda: open_track_page(host, track))
             menu.addAction(host.text("Import downloaded audio…"), host.pick_files)
+    from .extensions import installed, search
+    for spec, enabled in installed(host.db).values():
+        if enabled:
+            menu.addAction(f"{spec['name']} · {spec['kind']} ↗",
+                           lambda checked=False, item=spec: search(host, item, track))
     menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
 
@@ -159,15 +163,14 @@ def open_track_page(host, track):
 
 
 def alternate_search(host, track):
-    from urllib.parse import urlencode
-    from .connectivity import open_link
-    from PySide6.QtWidgets import QMessageBox
-    query = " ".join(filter(None, (track.artist, track.title)))
-    prompt = host.text("No MusicBrainz match. Search Discogs in your browser?") + "\n" + query
-    if QMessageBox.question(host, host.text("Online lookup"), prompt,
-                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
-        open_link(host, "https://www.discogs.com/search/?" + urlencode({"q": query, "type": "release"}))
+    from .extensions import installed, search
+    options = [item for item, enabled in installed(host.db).values() if enabled and item["kind"] == "metadata"]
+    if not options:
+        host.notify("No MusicBrainz match. Try Edit MusicBrainz search with a shorter title or artist.")
+        return
+    choice = choose(host, "Search another source", [item["name"] for item in options])
+    if choice is not None:
+        search(host, options[choice], track)
 
 
 def identify_file(host, track):

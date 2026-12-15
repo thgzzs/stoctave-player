@@ -13,6 +13,7 @@
 | `listenbrainz.py`, `listenbrainz_ui.py`, `navidrome.py` | [Opt-in history](history-sync.md), session routes, one dispatcher, rate limits, provider requests and streaming quality |
 | `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and audio handoff |
 | `queue_model.py` | Per-occurrence ranks in shuffled sessions, Play next priority, repeat refills and the 256-entry Previous limit |
+| `conversion.py`, `extensions.py` | On-demand local encoder jobs and [declarative searches](extensions.md) |
 | `sources.py`, `connectivity.py` | Source selection, lazy stream resolution, radio timer, network policy and redacted connection reports |
 | `matching.py` | Recording and release evidence, confirmed local and server candidates and local discovery queries |
 | `cue.py`, `loudness.py`, `tags.py` | Local CUE parsing, cached ReplayGain measurements and transactional file-tag updates |
@@ -43,7 +44,7 @@ Directory notifications can miss in-place edits and remote changes. Full reconci
 | Strawberry | Qt frontend and GStreamer, mature collection features, strong local-library precedent. | Independent Stoctave UI and catalog retain the useful GStreamer substrate without adopting an additional complete player. |
 | Qmmp | Lightweight Qt player with distinct decoder, output, and effects plug-ins. | Useful alternative for a native plug-in architecture. The GStreamer device monitor and application-level pipeline provided a simpler integration here. |
 | GStreamer | Embeddable, independent clock and pipeline, dynamic decoders and outputs, controllable DSP and gapless handoff. | Selected. Tests exercised indexed metadata, 96 kHz playback, exact decoded samples, seeking, transitions, and DSP through this API. |
-| FFmpeg | Broad decoding, robust probes and media conversion, LGPL/GPL according to configuration. | Used for test fixtures. GStreamer can use platform-packaged gst-libav decoders while retaining device and DSP integration. |
+| FFmpeg | Broad decoding, robust probes and media conversion, LGPL/GPL according to configuration. | Used for test fixtures and optional local conversion with a separately installed executable. GStreamer can use platform-packaged gst-libav decoders while retaining device and DSP integration. |
 
 Sources: [Audacious project and feature list](https://github.com/audacious-media-player/audacious), [DeaDBeeF project](https://deadbeef.sourceforge.io/about.html), [Strawberry project](https://github.com/strawberrymusicplayer/strawberry), [Qmmp project](https://qmmp.ylsoftware.com/), [GStreamer playbin3](https://gstreamer.freedesktop.org/documentation/playback/playbin3.html), [GStreamer gapless playback design](https://gstreamer.freedesktop.org/documentation/additional/design/playbin.html), [FFmpeg licensing](https://ffmpeg.org/legal.html).
 

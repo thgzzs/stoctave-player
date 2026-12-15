@@ -2,6 +2,13 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## In development
+
+- **Radio** — Choose **Open radio link** for a stream or playlist. Select **Find audio links on this page** to inspect a public webpage for explicit audio, Open Graph audio or playlist links. Script-only players may require a direct URL. Use **Station library → Edit station** to change the name, stream and backup URL or pin a favorite. Replacing a directory address detaches it from updates. Drag a saved row, press Alt+Up or Alt+Down, or use the station library menu. Moving across the favorite boundary changes the pin. Order is local to the profile.
+- **Online lookup** — Open a song’s details to review MusicBrainz results. On remote tracks the selected fields appear separately below the original credits. Edit LRCLIB terms or try [optional search extensions](extensions.md). On Audius tracks, open the official track page to check whether the artist offers a download. Import a file you saved with **Import downloaded audio…**. The player does not save a playback stream.
+- **Playback** — Hover or focus the seek bar to see the waveform. Finite streams build it as they play. Unheard positions remain blank. Live radio has no fixed timeline. Remote seeking allows approximate decoder positioning. Local files and CUE tracks retain accurate seeking. The spectrum settles and fades unless reduced motion is enabled.
+- **Convert audio** — Select one or more complete local tracks and right-click **Tools → Convert audio**. Alternatively use **Add music → Tools** to pick files. Install a full FFmpeg executable on PATH separately. The Windows playback DLLs alone cannot encode files. Available encoders determine format choices. Pick a folder and preview the names. Library selections provide artist and album tokens. Direct file selection uses file stems and selection order. Conversion copies supported embedded tags, not library edits. Cover copying is limited to compatible embedded pictures in FLAC, ALAC, MP3 and AAC. WAV, Opus and Vorbis skip cover copying. Use **Add music → Cancel library work** to stop a batch. Finished files remain, incomplete output is discarded and existing files are never replaced.
+
 ## Stoctave 0.12.1
 
 [Hotfix notes](release-0.12.1.md) cover Windows radio playback, MusicBrainz search and Audius stream compatibility.

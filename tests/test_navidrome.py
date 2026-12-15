@@ -436,11 +436,15 @@ class NavidromeTests(unittest.TestCase):
                 sink.set_property("sync", True)
                 engine = AudioEngine(sink)
                 try:
+                    engine.configure_dsp(meter=True)
+                    engine.meter_messages(True)
                     self.assertTrue(engine.load_network(client.stream(SONG["id"]), offset=2000))
                     self.wait_audio(engine, lambda: engine.remote_ready and engine.position() >= 2000)
                     self.assertTrue(engine.remote_seekable)
                     self.assertTrue(engine.seek(4400))
-                    self.wait_audio(engine, lambda: engine.position() >= 4400)
+                    waveform = []
+                    self.wait_audio(engine, lambda: engine.position() >= 4400 and any(
+                        stamp >= 4400 for stamp, level in waveform), waveform=waveform)
                     self.assertTrue(any(start > 0 for start, _salt in requests), requests)
                     self.assertTrue(engine.load_network(client.stream(SONG["id"], 128)))
                     self.assertFalse(engine.remote_seekable)
@@ -465,10 +469,12 @@ class NavidromeTests(unittest.TestCase):
                     server.shutdown()
                     thread.join(timeout=3)
 
-    def wait_audio(self, engine, ready, *, expect_error=False):
+    def wait_audio(self, engine, ready, *, expect_error=False, waveform=None):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             for event, message in engine.poll():
+                if waveform is not None and event == "stream-peak":
+                    waveform.append(message)
                 if event == "error":
                     if expect_error:
                         return message

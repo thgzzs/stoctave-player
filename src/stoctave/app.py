@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
-from .ui import CheckBox
 from . import connectivity, playback, scan_trace, sources
 from .folders import MusicFolders
 from .brand import app_icon, brand_pixmap
@@ -37,7 +36,7 @@ from .queue_model import QueueEdit
 from .responsive import AdaptiveRow, FocusStage, LibraryHeader, PageBody
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
-from .ui import (
+from .ui import (CheckBox,
     ActionGrid, AlbumCard, AlbumDetailLayout, AlbumGrid, Artwork, Canvas, ChoiceBox, CollectionRow, ElidedLabel,
     FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
     RADIUS_PANEL, RADIUS_TRANSPORT, RADIUS_XL, SearchEdit, QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
@@ -2981,6 +2980,13 @@ class Window(QMainWindow):
         menu.addAction(self.text("Add audio files…"), self.pick_files)
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
         menu.addAction(self.text("Import playlist…"), self.import_playlist)
+        from .extensions import manage
+        tools = menu.addMenu(self.text("Tools"))
+        tools.addAction(self.text("Manage extensions…"), lambda: manage(self))
+        tools.addAction(self.text("Convert audio…"), lambda: self.convert_audio([]))
+        if self.current and not self.current.streamed:
+            current = self.current
+            tools.addAction(self.text("Edit file tags…"), lambda: self.edit_tags([current]))
         menu.addSeparator()
         menu.addAction(self.text("Rescan music folders"), self.rescan)
         if self.scan_thread or self.maintenance:
