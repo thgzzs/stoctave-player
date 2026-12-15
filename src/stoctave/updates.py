@@ -290,6 +290,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.13.0", "Edit and reorder stations, look up streamed songs and watch waveforms fill during playback. "
+            "Tools adds optional audio conversion and search extensions."),
     Release("0.12.1", "Windows radio now decodes ICY station metadata. Edit MusicBrainz searches, retry busy lookups "
             "and check Audius and Radio Browser from Library settings."),
     Release("0.12.0", "Library tabs stay in place. Drag and keyboard queue moves agree after shuffle. "
