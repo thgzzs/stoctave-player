@@ -112,6 +112,205 @@ class PlayerChecks(unittest.TestCase):
         self.app.processEvents()
         return w
 
+    def test_station_editor_and_order_survive_refresh_and_restart(self):
+        from stoctave.explore import RadioPage
+        from PySide6.QtCore import Qt
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QKeyEvent
+        import sqlite3
+
+        key = self.db.station("https://one.example/live", "Station", saved=True, directory_id="entry")
+        other = self.db.station("https://two.example/live", "Other", saved=True)
+        self.db.write("INSERT INTO radio_bookmarks(station,title,artist,heard_at) VALUES(?,?,?,?)",
+                      (-key, "Saved song", "Artist", 123))
+        self.db.edit_station(key, " My  radio ", "https://one.example/live", "https://one.example/backup", True)
+        self.assertEqual(self.db.station_links(key), ("entry", "https://one.example/backup"))
+        self.assertEqual(self.db.station("https://one.example/new", "Broadcast", directory_id="entry"), key)
+        self.assertEqual(self.db.stations()[0].title, "My radio")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.edit_station(key, "Duplicate", "https://two.example/live", "", False)
+        self.assertEqual(self.db.track(key).title, "My radio")
+        self.db.edit_station(key, "Custom", "https://manual.example/audio", "", False)
+        self.assertEqual(self.db.station_links(key), ("", ""))
+        window = self.window()
+        try:
+            page = RadioPage(window)
+            page.listing.selectRow(1)
+            moved = page.tracks[1].id
+            self.app.sendEvent(page.listing, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier))
+            self.assertEqual(page.listing.currentIndex().row(), 0)
+            self.assertEqual(page.tracks[0].id, moved)
+            db = Catalog(self.root / "profile")
+            self.assertEqual([t.id for t in db.stations()], [other, key])
+            self.assertEqual(db.query("SELECT station FROM radio_bookmarks"), [(-key,)])
+            page.keys = [key]
+            page.refresh_local()
+            self.assertIsNone(page.listing.reorder_station)
+            page.saved()
+            self.assertEqual([t.id for t in page.tracks], [other, key])
+        finally:
+            window.quit_player()
+
+    def test_metadata_and_progressive_waveform_are_scoped_to_the_source(self):
+        from stoctave.waveform import WaveformLoader
+        from stoctave.audius import PROFILE as public
+        self.db.save_music_server(public)
+        item = {"id": "x", "title": "Track", "artist": "Original", "duration": 120}
+        track, = self.db.server_tracks(public, [item])
+        self.db.apply_online_details([track], fields={"artist": "Credited"}, release="edition")
+        fresh, = self.db.server_tracks(public, [item])
+        self.assertEqual(fresh.artist, "Original")
+        self.assertEqual(self.db.stream_metadata(fresh.id), {"artist": "Credited"})
+        self.assertEqual(self.db.stream_metadata(self.remote.id), {})
+        loader = WaveformLoader(None)
+        loader.select(track)
+        self.assertIsNone(loader.job)
+        loader.record_peak(0, -6)
+        loader.record_peak(60000, -3)
+        self.assertEqual(len(loader.peaks), 1024)
+        self.assertGreater(loader.peaks[512], loader.peaks[0])
+        self.assertEqual(loader.peaks[1], -1.)
+        loader.select(fresh)
+        self.assertGreater(loader.peaks[0], 0.)
+        loader.select(self.remote)
+        self.assertEqual(loader.peaks, ())
+        loader.select(None)
+        self.assertFalse(loader.stream_bins)
+
+    def test_spectrum_settles_and_resumes(self):
+        from stoctave.ui import Spectrum
+        for mirrored in (True, False):
+            widget = Spectrum("#aaaaaa", "#111111", mirrored=mirrored)
+            self.addCleanup(widget.close)
+            widget.show()
+            self.app.processEvents()
+            widget.update_levels((-10, -8))
+            widget.interpolation.setCurrentTime(100)
+            widget.update_levels(())
+            with patch("stoctave.ui.monotonic", return_value=widget.last_draw + .44):
+                widget.interpolation.setCurrentTime(440)
+            self.assertEqual(widget.display_levels, (0., 0.))
+            self.assertTrue(0 < widget.opacity < 1)
+            widget.update_levels((-8, -10))
+            self.assertEqual(widget.opacity, 1)
+            widget.interpolation.setCurrentTime(100)
+            widget.update_levels(())
+            widget.interpolation.setCurrentTime(540)
+            self.assertFalse(widget.display_levels)
+            widget.motion_enabled = lambda: False
+            widget.update_levels((-20, -12))
+            widget.update_levels(())
+            self.assertFalse(widget.display_levels)
+
+    def test_conversion_formats_during_playback_and_collision_safety(self):
+        import os
+        import shutil
+        import subprocess
+        from dataclasses import replace
+        from stoctave.conversion import available, convert, plan, FORMATS
+        from mutagen import File
+        from mutagen.flac import Picture
+
+        binary = os.environ.get("STOCTAVE_TEST_FFMPEG") or shutil.which("ffmpeg")
+        if not binary:
+            self.skipTest("requires optional FFmpeg")
+        local = self.db.track(self.locals()[0])
+        src = self.root / "source.flac"
+        subprocess.run([binary, "-v", "error", "-i", local.path, "-metadata", "title=Song", str(src)], check=True)
+        audio = File(src)
+        picture = Picture()
+        picture.mime = "image/png"
+        picture.type = 3
+        picture.data = Path(playback.__file__).with_name("stoctave.png").read_bytes()
+        audio.add_picture(picture)
+        audio.save()
+        original = src.read_bytes()
+        track = replace(local, path=str(src), title="Song")
+        formats = available(binary)
+        self.assertIn("FLAC", formats)
+        sink = Gst.ElementFactory.make("fakesink")
+        sink.set_property("sync", True)
+        engine = AudioEngine(sink)
+        try:
+            engine.load(local.path)
+            for fmt in formats:
+                with self.subTest(fmt=fmt):
+                    jobs = plan([track], self.root, "{title}-" + fmt, fmt)
+                    quality = 192 if FORMATS[fmt][2] else 24
+                    result = convert(binary, jobs, fmt, 48000, quality, lambda: False, lambda *_: None)
+                    self.assertEqual(result, (1, [], False))
+                    out = jobs[0][1]
+                    subprocess.run([binary, "-v", "error", "-xerror", "-i", str(out), "-map", "0:a:0",
+                                    "-f", "null", "-"], check=True)
+                    info = File(out)
+                    self.assertAlmostEqual(info.info.length, 4, delta=.15)
+                    if fmt == "FLAC":
+                        self.assertEqual(info["title"], ["Song"])
+                        self.assertEqual(info.pictures[0].data, picture.data)
+                        self.assertEqual(info.info.bits_per_sample, 24)
+                        self.assertEqual(info.info.sample_rate, 48000)
+                    with self.assertRaises(ValueError):
+                        plan([track], self.root, "{title}-" + fmt, fmt)
+            self.assertTrue(engine.position() > 0 or any(event == "ended" for event, _ in engine.poll()))
+        finally:
+            engine.close()
+        self.assertEqual(src.read_bytes(), original)
+        with self.assertRaises(ValueError):
+            plan([track, track], self.root, "duplicate", "FLAC")
+        jobs = plan([track], self.root, "cancel", "FLAC")
+        result = convert(binary, jobs, "FLAC", 0, 16, Mock(side_effect=[False, True]), lambda *_: None)
+        self.assertTrue(result[2])
+        self.assertFalse(jobs[0][1].exists())
+        self.assertFalse(list(self.root.glob(".stoctave-*")))
+        jobs[0][1].write_bytes(b"existing")
+        progress = Mock()
+        result = convert(binary, jobs + plan([track], self.root, "second", "FLAC"), "FLAC", 0, 16,
+                         lambda: False, progress)
+        self.assertEqual((result[0], len(result[1]), progress.call_count), (1, 1, 2))
+        self.assertEqual(jobs[0][1].read_bytes(), b"existing")
+
+    def test_scaled_settings_controls_and_title(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QWidget
+        from stoctave.ui import CheckBox, SettingsTabs, button, theme_palette, widget_palette, stylesheet
+        for theme in ("Dark", "Light"):
+            parent = QWidget()
+            self.addCleanup(parent.close)
+            colors = theme_palette(theme)
+            parent.setPalette(widget_palette(colors))
+            parent.setStyleSheet(stylesheet(colors))
+            tabs = SettingsTabs(parent)
+            tabs.addTab("Áudio")
+            tabs.addTab("Library")
+            tabs.resize(300, tabs.sizeHint().height())
+            parent.show()
+            self.app.processEvents()
+            for selected in (0, 1):
+                tabs.setCurrentIndex(selected)
+                image = tabs.grab().toImage()
+                rect = tabs.tabRect(selected)
+                ratio = image.devicePixelRatio()
+                center = rect.center().y()
+                def pixel(x, y):
+                    return image.pixelColor(int(x*ratio), int(y*ratio)).name()
+                self.assertNotEqual(pixel(rect.left()+6, center), pixel(rect.left()+6, 1))
+            check = CheckBox("Enable", parent)
+            check.show()
+            check.resize(130, 30)
+            for state in (Qt.CheckState.Checked, Qt.CheckState.PartiallyChecked):
+                check.setCheckState(Qt.CheckState.Unchecked)
+                empty = check.grab().toImage()
+                check.setCheckState(state)
+                self.assertNotEqual(empty, check.grab().toImage())
+            check.setDisabled(True)
+            check.grab()
+            title = button("Rádio Trend Trap Hits Brasil " * 3, lambda: None, style="trackLink")
+            title.setParent(parent)
+            title.resize(130, 26)
+            title.show()
+            title.show_keyboard_focus(True)
+            self.assertFalse(title.grab().isNull())
+
     def test_window_shuffle_restore_and_play_next_offline(self):
         a, b, c, d = self.locals()
         self.db.configure("preferences", {"offline": True, "waveform": False})

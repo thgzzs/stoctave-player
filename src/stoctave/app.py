@@ -16,12 +16,13 @@ from sqlite3 import Error as DatabaseError
 from PySide6.QtCore import QEvent, QSize, QSignalBlocker, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QApplication, QBoxLayout, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QSlider,
     QSplitter, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
+from .ui import CheckBox
 from . import connectivity, playback, scan_trace, sources
 from .folders import MusicFolders
 from .brand import app_icon, brand_pixmap
@@ -312,7 +313,8 @@ class Window(QMainWindow):
         self.art.set_theme(self.colors())
         apply_popup_language(self.settings.get("language", "en"))
         self.setWindowIcon(app_icon(self.colors()))
-        self.setPalette(widget_palette(self.colors()))
+        self.control_colors = widget_palette(self.colors())
+        self.setPalette(self.control_colors)
         self.setStyleSheet(stylesheet(self.colors(), self.settings.get("density", "Cozy"), self.settings.get("scale", 100)))
         main = self.canvas = Canvas(self.colors())
         main.setObjectName("main")
@@ -1067,7 +1069,7 @@ class Window(QMainWindow):
         if not (album_detail or artist_detail or view in LibraryHeader.pages):
             self.heading(layout, title, subtitle=subtitle)
         if view == "Search" and self.db.fts:
-            tolerance = QCheckBox(self.text("Include similar matches"))
+            tolerance = CheckBox(self.text("Include similar matches"))
             tolerance.setChecked(self.settings.get("nearby_search", False))
             tolerance.toggled.connect(self.toggle_nearby_search)
             layout.addWidget(tolerance, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1216,7 +1218,7 @@ class Window(QMainWindow):
         if track.live:
             self.heading(layout, track.title, subtitle="Live Internet radio")
             layout.addWidget(button(self.text("Play"), lambda: self.play_track(track.id), style="primary"))
-            layout.addWidget(button(self.text("Edit stream address…"), lambda: self.edit_station_address(track), style="flat"))
+            layout.addWidget(button(self.text("Edit station…"), lambda: self.edit_station_address(track), style="flat"))
             layout.addWidget(button(self.text("Rate track"), lambda: self.rate_track(track), style="flat"))
             layout.addWidget(button(self.text("Save station"), lambda: self.save_radio_station(track.id), style="flat"))
             layout.addStretch()
@@ -1246,8 +1248,7 @@ class Window(QMainWindow):
             self.recovery_controls(hero, track)
         if track.server_id:
             self.server_controls(hero, track)
-        else:
-            hero.addWidget(self.online_lookup_button(track), 0, Qt.AlignmentFlag.AlignLeft)
+        hero.addWidget(self.online_lookup_button(track), 0, Qt.AlignmentFlag.AlignLeft)
         hero.addStretch()
 
         self.heading(layout, "Lyrics", "Attach lyrics file…", lambda: self.attach_lyrics(track))
@@ -1276,6 +1277,12 @@ class Window(QMainWindow):
             ("Bit depth", f"{track.depth}-bit" if track.depth else ""), ("Channels", str(track.channels) if track.channels else ""),
             ("Genre", track.genre), ("Rating", f"{track.rating} / 5" if track.rating else ""),
         ) if value]
+        if track.server_id:
+            extra = self.db.stream_metadata(track.id)
+            for key, caption in (("title", "Title"), ("artist", "Artist"), ("album", "Album"),
+                                 ("album_artist", "Album artist"), ("year", "Year")):
+                if extra.get(key):
+                    details.append(("MusicBrainz · " + self.text(caption), extra[key]))
         panel = GlassPanel(self.colors())
         summary = stack(panel, margins=(15, 12, 15, 12), spacing=10)
         fields = []
@@ -1450,7 +1457,7 @@ class Window(QMainWindow):
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
         if track.live:
-            menu.addAction(self.text("Edit stream address…"), lambda: self.edit_station_address(track))
+            menu.addAction(self.text("Edit station…"), lambda: self.edit_station_address(track))
             menu.addAction(self.text("Remove from saved stations"), lambda: self.unsave_station(track.id))
         else:
             menu.addAction(self.text("Choose track artwork…"), lambda: self.choose_cover("tracks", track.id))
@@ -1466,7 +1473,12 @@ class Window(QMainWindow):
             playlists.addAction(name, lambda pid=pid: self.add_to_playlist(pid, ids))
         playlists.addAction(self.text("New playlist…"), lambda: self.create_playlist(ids=ids))
         if not any(item.streamed for item in selected):
-            menu.addAction(self.text("Edit file tags…"), lambda: self.edit_tags(selected))
+            tools = menu.addMenu(self.text("Tools"))
+            tools.addAction(self.text("Edit file tags…"), lambda: self.edit_tags(selected))
+            convert = tools.addAction(self.text("Convert audio…"), lambda: self.convert_audio(selected))
+            convert.setEnabled(all(not (item.missing or item.cue_path) for item in selected))
+            if self.maintenance:
+                tools.addAction(self.text("Cancel library work"), self.cancel_library_work)
             gain_menu = menu.addMenu("ReplayGain")
             gain_menu.setEnabled(AudioEngine.supports("rganalysis") and not track.missing)
             gain_menu.addAction(self.text("Analyze selected tracks"), lambda: self.scan_gain(selected))
@@ -1789,7 +1801,7 @@ class Window(QMainWindow):
         for readout in (self.elapsed, self.remaining):
             readout.ensurePolished()
             readout.setFixedWidth(readout.fontMetrics().horizontalAdvance("−" + maximum) + 2)
-        self.waveforms.select(track if track and not track.streamed and self.settings.get("waveform", True) else None)
+        self.waveforms.select(track if track and not track.live and self.settings.get("waveform", True) else None)
         self.refresh_clock()
         self.sync_windows_media(force=True)
         if self.mpris:
@@ -2370,7 +2382,8 @@ class Window(QMainWindow):
         self.engine.spectrum_messages(measuring)
         popup = self.equalizer_popup
         meter = bool(popup and popup.isVisible() and self.is_playing and not self.isMinimized())
-        self.engine.meter_messages(meter or (visible and mode == "vu"))
+        collect = bool(self.waveforms.stream_bins and self.is_playing)
+        self.engine.meter_messages(meter or collect or (visible and mode == "vu"))
         for event, message in self.engine.poll():
             if event == "device-removed" and self.engine.device and message == self.engine.device:
                 self.recover_output()
@@ -2438,6 +2451,8 @@ class Window(QMainWindow):
                     self.save_state()
             elif event == "rms" and visible and mode == "vu":
                 self.spectrum.update_levels(message)
+            elif event == "stream-peak" and collect:
+                self.waveforms.record_peak(*message)
             elif event == "peak" and meter:
                 popup.show_peak(max(message, default=-120))
             elif event == "spectrum":
@@ -3280,23 +3295,14 @@ class Window(QMainWindow):
             self.explore_page.refresh_local()
 
     def edit_station_address(self, track):
-        from .radio import station_url
+        from .radio import edit_station
 
-        supplied, accepted = QInputDialog.getText(self, self.text("Edit stream address…"), self.text("Stream URL"),
-                                                  text=track.path if track.path.startswith(("http://", "https://")) else "")
-        if accepted:
-            try:
-                url = station_url(supplied)
-                self.db.write("UPDATE radio_stations SET url=?,alternate='',directory_id='' WHERE id=?", (url, -track.id))
-            except ValueError as error:
-                self.notify(str(error))
-                return
-            except DatabaseError:
-                self.notify("Another station already uses that address.")
-                return
+        if edit_station(self, track):
             self.reload_current()
+            if self.explore_page:
+                self.explore_page.refresh_local()
             self.render()
-            self.notify("Station address updated.")
+            self.notify("Station saved.")
 
     def bookmark_radio(self):
         if self.current and self.current.live and self.radio_now[0]:
@@ -3651,7 +3657,7 @@ class Window(QMainWindow):
             button(self.text("Verify files"), lambda: (dialog.accept(), self.run_maintenance("files"))),
         ]))
         body.flow.addWidget(rule())
-        automatic = QCheckBox(self.text("Keep three daily library backups"))
+        automatic = CheckBox(self.text("Keep three daily library backups"))
         automatic.setChecked(self.settings.get("daily_backup", False))
         automatic.toggled.connect(self.toggle_backup)
         body.flow.addWidget(automatic)
@@ -4149,6 +4155,10 @@ class Window(QMainWindow):
             self.notify("Saved playlist edit redone." if redo else "Saved playlist edit undone.")
         else:
             self.notify("The saved playlist edit could not be redone." if redo else "The saved playlist edit could not be undone.")
+
+    def convert_audio(self, tracks):
+        from .conversion import show_converter
+        show_converter(self, tracks)
 
     def edit_tags(self, tracks):
         if any(track.cue_path for track in tracks):

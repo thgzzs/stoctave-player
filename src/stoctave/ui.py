@@ -11,7 +11,7 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QDrag, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QStyleOptionButton, QTabBar, QStyleOptionTab, QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
@@ -221,8 +221,8 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#primary {{ background:{c['accent']}; border:1px solid transparent; color:{c['on_accent']}; }}
     QPushButton#primary:hover {{ border:1px solid {c['text']}; }}
     QPushButton#flat, QPushButton#nav, QPushButton#tab, QPushButton#icon {{ background:transparent; border:1px solid transparent; }}
-    QPushButton#trackLink {{ text-align:left; background:transparent; border:1px solid transparent; padding:0; {font_style(TRACK_TITLE)} }}
-    QPushButton#trackLink:hover, QPushButton#trackLink[keyboardFocus="true"] {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
+    QPushButton#trackLink {{ text-align:left; border-radius:0; background:transparent; border:1px solid transparent; padding:0; {font_style(TRACK_TITLE)} }}
+    QPushButton#trackLink:hover, QPushButton#trackLink[keyboardFocus="true"] {{ color:{c['accent']}; border:0; border-radius:0; }}
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
     QPushButton#flat[readout="true"] {{ font-family:{mono}; {font_style(READOUT)} }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; {font_style(NAVIGATION)} }}
@@ -266,7 +266,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QTabBar QToolButton:disabled {{ color:{c['dim']}; }}
     QCheckBox {{ spacing:9px; }}
     QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:{RADIUS_XS}px; width:15px; height:15px; }}
-    QCheckBox::indicator:checked {{ background:{c['accent']}; border:3px solid {c['panel']}; }}
+    QCheckBox::indicator:checked {{ background:{c['accent']}; border:1px solid {c['accent']}; }}
     QHeaderView {{ background:{c['panel']}; }}
     QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
     QTableView {{ background:{c['rail']}; alternate-background-color:{blend(c["rail"], c["panel"], .44).name()}; border:1px solid {soft_line}; border-radius:{RADIUS_LG}px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
@@ -611,6 +611,63 @@ class SearchEdit(QLineEdit):
         fit_pill(self)
 
 
+def control_palette(widget):
+    # Qt stylesheets can replace the inherited palette with the platform default.
+    while widget.parentWidget() and not hasattr(widget, "control_colors"):
+        widget = widget.parentWidget()
+    return getattr(widget, "control_colors", None) or widget.palette()
+
+
+class CheckBox(QCheckBox):
+    """Use the actual style indicator rectangle for wrapped and single-line labels."""
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        rect = QRectF(self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        palette = control_palette(self)
+        if not self.isEnabled():
+            painter.setOpacity(.55)
+        if self.hasFocus():
+            painter.setPen(palette.highlight().color())
+            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
+        if self.checkState() == Qt.CheckState.Unchecked:
+            return
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(palette.highlight())
+        painter.drawRoundedRect(rect, 4, 4)
+        painter.translate(rect.topLeft())
+        painter.scale(rect.width()/16, rect.height()/16)
+        painter.setPen(QPen(palette.highlightedText().color(), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        if self.checkState() == Qt.CheckState.PartiallyChecked:
+            painter.drawLine(4, 8, 12, 8)
+        else:
+            painter.drawLine(4, 8, 7, 11)
+            painter.drawLine(7, 11, 12, 5)
+
+
+class SettingsTabs(QTabBar):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        palette = control_palette(self)
+        for i in range(self.count()):
+            opt = QStyleOptionTab()
+            self.initStyleOption(opt, i)
+            rect = QRectF(self.tabRect(i)).adjusted(3, 1, -3, -1)
+            selected = i == self.currentIndex()
+            if selected or opt.state & QStyle.StateFlag.State_MouseOver:
+                painter.setBrush(palette.button())
+                painter.setPen(palette.highlight().color() if selected and self.hasFocus()
+                               else palette.alternateBase().color())
+                radius = radius_for(rect)
+                painter.drawRoundedRect(rect, radius, radius)
+            painter.setPen(palette.highlight().color() if selected else palette.windowText().color())
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.tabText(i))
+
+
 class FocusButton(QPushButton):
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -703,6 +760,15 @@ class NavButton(FocusButton):
         padding = {"trackLink": 2, "tab": 8}.get(self.objectName(), 20)
         options.text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight,
                                                     max(0, self.width() - allowance - padding))
+        if self.objectName() == "trackLink":
+            active = self.isEnabled() and (self.underMouse() or self.property("keyboardFocus"))
+            palette = control_palette(self)
+            painter.setPen(palette.highlight().color() if active else palette.buttonText().color())
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, options.text)
+            if active:
+                y = min(self.height()-1, (self.height()+self.fontMetrics().height())//2)
+                painter.drawLine(0, y, self.fontMetrics().horizontalAdvance(options.text), y)
+            return
         self.paint_button(painter, options)
 
 
@@ -1383,9 +1449,10 @@ class TransportSlider(QSlider):
 
     def set_peaks(self, peaks):
         if peaks != self.peaks:
+            changed = bool(peaks) != bool(self.peaks)
             self.peaks = peaks
             self.shape_key = None
-            if self.timeline:
+            if self.timeline and changed:
                 self.fade_waveform()
             self.update()
 
@@ -1500,6 +1567,8 @@ class TransportSlider(QSlider):
                 start = i * length // count
                 end = (i + 1) * length // count
                 level = max(self.peaks[start:end])
+                if level < 0:  # Unplayed part of a finite network stream.
+                    continue
                 axis = track.center().y()
                 height = 1 + level * max(1, axis - track.top() - 3)
                 x = track.left() + ((count - i - 1 if reverse else i) + .5) * step
@@ -1607,6 +1676,7 @@ class Spectrum(QWidget):
         self.display_levels = ()
         self.start_levels = self.target_levels = ()
         self.last_draw = 0.
+        self.opacity = 1.
         self.interpolation = QVariantAnimation(self)
         self.interpolation.setDuration(100)
         self.interpolation.setStartValue(0.)
@@ -1618,7 +1688,14 @@ class Spectrum(QWidget):
             return
         self.levels = values
         self.interpolation.stop()
+        self.opacity = 1.
         self.target_levels = spectrum_levels(values)
+        if not values and self.display_levels and self.isVisible() and self.motion_enabled():
+            self.start_levels = self.display_levels
+            self.interpolation.setDuration(540)
+            self.interpolation.start()
+            return
+        self.interpolation.setDuration(100)
         if not self.isVisible() or not self.motion_enabled() or not values:
             self.display_levels = self.target_levels
             if self.isVisible():
@@ -1635,8 +1712,13 @@ class Spectrum(QWidget):
         now = monotonic()
         if progress < 1 and now - self.last_draw < .032:
             return
-        self.display_levels = tuple(start + (target - start) * progress
-                                    for start, target in zip(self.start_levels, self.target_levels))
+        if not self.levels:
+            fall = max(0., 1 - progress / .65) ** 2
+            self.opacity = min(1., (1 - progress) / .35)
+            self.display_levels = tuple(level * fall for level in self.start_levels) if progress < 1 else ()
+        else:
+            self.display_levels = tuple(start + (target - start) * progress
+                                        for start, target in zip(self.start_levels, self.target_levels))
         self.last_draw = now
         self.update()
 
@@ -1646,9 +1728,15 @@ class Spectrum(QWidget):
         super().hideEvent(event)
 
     def paintEvent(self, event):
-        if self.mirrored and not self.display_levels:
+        if not self.display_levels:
             return
         painter = QPainter(self)
+        painter.setOpacity(self.opacity)
+        if self.mirrored and not self.levels:
+            line = QColor(self.accent)
+            line.setAlpha(40)
+            painter.setPen(line)
+            painter.drawLine(0, self.height()//2, self.width(), self.height()//2)
         if self.mirrored:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             x_center, y_center = self.width() / 2, self.height() / 2
@@ -2056,8 +2144,47 @@ class TrackTable(QTableView):
         self.setFixedHeight(heading + 2 * self.frameWidth()
                             + self.verticalHeader().defaultSectionSize() * self.model().rowCount())
 
+    reorder_station = None
+
+    def keyPressEvent(self, event):
+        if (self.reorder_station and event.modifiers() == Qt.KeyboardModifier.AltModifier
+                and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)):
+            self.reorder_station(self.currentIndex().row(), -1 if event.key() == Qt.Key.Key_Up else 1)
+            return
+        super().keyPressEvent(event)
+
+    def dragEnterEvent(self, event):
+        if self.reorder_station and event.source() is self and event.mimeData().hasFormat("application/x-stoctave-station-row"):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if self.reorder_station and event.source() is self and event.mimeData().hasFormat("application/x-stoctave-station-row"):
+            self.hover_at(event.position().toPoint())
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        if self.reorder_station and event.source() is self and event.mimeData().hasFormat("application/x-stoctave-station-row"):
+            target = self.rowAt(int(event.position().y()))
+            if target >= 0:
+                event.acceptProposedAction()
+                self.reorder_station(self.station_row, target-self.station_row)
+            return
+        super().dropEvent(event)
+
     def startDrag(self, supported_actions):
         rows = sorted(index.row() for index in self.selectionModel().selectedRows())
+        if self.reorder_station and len(rows) == 1:
+            self.station_row = rows[0]
+            data = QMimeData()
+            data.setData("application/x-stoctave-station-row", str(rows[0]).encode())
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            drag.exec(Qt.DropAction.MoveAction)
+            return
         ids = [track.id for row in rows if (track := self.model().track_at(row)) and not track.live]
         if ids:
             data = QMimeData()

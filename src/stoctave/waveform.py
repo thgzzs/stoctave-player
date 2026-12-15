@@ -169,6 +169,7 @@ class WaveformLoader(QObject):
         super().__init__(parent)
         self.store = Path(directory) / "waveforms.sqlite3" if directory is not None else None
         self.track = None
+        self.stream_bins = []
         self.key = None
         self.job = None
         self.peaks = ()
@@ -179,7 +180,9 @@ class WaveformLoader(QObject):
             return
         self.track = track
         key = None
-        if track and track.duration > 0:
+        if track and getattr(track, "server_id", "") and track.duration > 0:
+            key = ("stream", track.id, track.duration)
+        elif track and track.duration > 0:
             try:
                 info = Path(track.path).stat()
                 key = (track.path, track.duration, info.st_mtime_ns, info.st_size, track.segment_start, track.segment_end)
@@ -188,13 +191,26 @@ class WaveformLoader(QObject):
         if key == self.key:
             return
         self.key = key
+        self.stream_bins = [-1.] * min(1024, max(1, track.duration//100)) if key and key[0] == "stream" else []
         self.peaks = self.cache.get(key, ())
         self.updated.emit(self.peaks)
         if self.job:
             self.job.requestInterruption()
         self._load()
 
+    def record_peak(self, position, db):
+        if not self.stream_bins or not 0 <= position < self.track.duration:
+            return
+        index = position * len(self.stream_bins) // self.track.duration
+        level = 10 ** (min(0., db) / 35) if db > -60 else 0.
+        if level > self.stream_bins[index]:
+            self.stream_bins[index] = level
+            self.peaks = tuple(self.stream_bins)
+            self.updated.emit(self.peaks)
+
     def _load(self):
+        if self.stream_bins:
+            return
         if self.key in self.cache:
             self.cache.move_to_end(self.key)
         elif self.key is not None and self.job is None:

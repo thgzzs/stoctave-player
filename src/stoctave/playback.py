@@ -250,7 +250,8 @@ class AudioEngine:
             self.pending_seek = max(0, int(milliseconds))
             return True
         when = self.segment_start + max(0, int(milliseconds)) * Gst.MSECOND
-        flags = Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE
+        # Avoid decoding from an earlier position to get sample accuracy over HTTP.
+        flags = Gst.SeekFlags.FLUSH if self.remote else Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE
         if self.segment_end:
             when = min(when, self.segment_end - 1)
             return self.pipeline.seek(1.0, Gst.Format.TIME, flags, Gst.SeekType.SET, when,
@@ -371,7 +372,12 @@ class AudioEngine:
                     if type(code) is int:
                         self.radio_http = code
                 if structure and structure.get_name() == "level" and message.src == self.meter:
-                    events.append(("peak", tuple(structure.get_value("peak"))))
+                    peaks = tuple(structure.get_value("peak"))
+                    events.append(("peak", peaks))
+                    if self.remote:
+                        valid, stamp = structure.get_uint64("stream-time")
+                        if valid and stamp != Gst.CLOCK_TIME_NONE:
+                            events.append(("stream-peak", (stamp // Gst.MSECOND, max(peaks, default=-100))))
                     events.append(("rms", tuple(structure.get_value("rms"))))
                 if structure and structure.get_name() == "spectrum":
                     # get_value cannot marshal GstValueList without the optional gst-python overrides.

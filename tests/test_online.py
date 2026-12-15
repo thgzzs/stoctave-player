@@ -460,3 +460,58 @@ class ProviderCooldownTests(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "asked the player to wait"):
             client.data("MusicBrainz", url, Event())
         opener.assert_called_once()
+
+
+class ProviderCompatibilityTests(unittest.TestCase):
+    def test_station_page_sources_are_explicit_bounded_and_relative(self):
+        from stoctave.radio import AudioLinks
+        for base in ("https://radio.example/player/", "https://independent.example/player/"):
+            page = AudioLinks(base)
+            page.feed("""<audio><source src="stream"><source src="https://cdn.example/audio"></audio>
+                <video><source src="movie"></video><a href="listen.pls">Listen</a>
+                <audio src="stream"></audio><audio src="file:///private"></audio>
+                <meta property="og:audio" content="https://user:pass@private.example/">
+                <script>window.src='https://unexpected.example/'</script>""")
+            self.assertEqual(page.links, [base + "stream", "https://cdn.example/audio", base + "listen.pls"])
+            page.feed("".join(f'<audio src="{n}"></audio>' for n in range(30)))
+            self.assertEqual(len(page.links), 10)
+
+    def test_lyrics_fallback_and_cancellation(self):
+        track = SimpleNamespace(title="01 Song (2024 Remaster)", artist="Artist · Guest", duration=90000, album="")
+        rows = [{"trackName": "Song", "duration": 140, "plainLyrics": "Wrong version"},
+                {"trackName": "Song", "duration": 90, "plainLyrics": "Best version"}]
+        fake = Mock(side_effect=[[], rows])
+        client = OnlineClient()
+        client.data = fake
+        self.assertEqual(client.lyrics(track, Event())[0][1], "Best version")
+        self.assertEqual(parse_qs(urlsplit(fake.call_args.args[1]).query)["q"], ["Artist Song"])
+        client.data = Mock(return_value=[{"instrumental": True}])
+        self.assertIn("Instrumental", client.lyrics(track, Event())[0][0])
+        client.data = Mock(return_value=[])
+        self.assertEqual(client.lyrics(track, Event()), [])
+        self.assertEqual(client.data.call_count, 3)
+        stop = Event()
+        stop.set()
+        with self.assertRaisesRegex(LookupError, "canceled"):
+            client.lyrics(track, stop)
+        self.assertEqual(client.data.call_count, 3)
+
+    def test_lyrics_service_busy_does_not_trigger_fuzzy_search(self):
+        headers = Message()
+        headers["Retry-After"] = "60"
+        opener = Mock(side_effect=HTTPError("https://lrclib.net/api/search", 429, "", headers, io.BytesIO()))
+        track = SimpleNamespace(title="Song", artist="Artist")
+        with self.assertRaisesRegex(LookupError, "429"):
+            OnlineClient(opener).lyrics(track, Event())
+        opener.assert_called_once()
+
+    def test_audius_download_action_only_opens_official_track_page(self):
+        from stoctave.audius import Audius
+        client = Mock()
+        service = Audius(client)
+        client.data.return_value = {"data": {"permalink": "/artist/example-track"}}
+        self.assertEqual(service.track_page("abc", Event()), "https://audius.co/artist/example-track")
+        for path in ("//example.com/file", "https://other.example/artist/track", None):
+            client.data.return_value = {"data": {"permalink": path}}
+            with self.assertRaises(LookupError):
+                service.track_page("abc", Event())

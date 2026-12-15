@@ -8,8 +8,9 @@ from time import monotonic
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QImageReader, QPixmap
-from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QListWidget, QProgressDialog, QPlainTextEdit
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QProgressDialog, QPlainTextEdit
 
+from .ui import CheckBox
 from .library import PAGE
 from .lyrics import load_lyrics, parse_lyrics
 from .online import LookupError, online_client
@@ -137,10 +138,36 @@ def online_menu(host, anchor, track, album=None):
     menu.addAction(host.text("Retry MusicBrainz lookup…"), lambda: lookup(host, track, album, "details", retry=True))
     menu.addAction(host.text("Find cover…"), lambda: lookup(host, track, album, "cover"))
     if album is None:
-        menu.addAction(host.text("Identify this file…"), lambda: identify_file(host, track))
         menu.addAction(host.text("Find lyrics…"), lambda: lookup(host, track, None, "lyrics"))
-        menu.addAction(host.text("Write library details to file…"), lambda: write_details(host, track))
+        menu.addAction(host.text("Edit LRCLIB search…"), lambda: edit_search(host, track, None, lyrics=True))
+        if not track.streamed:
+            menu.addAction(host.text("Identify this file…"), lambda: identify_file(host, track))
+            menu.addAction(host.text("Write library details to file…"), lambda: write_details(host, track))
+        elif track.server_id == "audius":
+            menu.addAction(host.text("Open track page for downloads…"), lambda: open_track_page(host, track))
+            menu.addAction(host.text("Import downloaded audio…"), host.pick_files)
     menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+
+def open_track_page(host, track):
+    from .audius import Audius
+    from .connectivity import open_link
+    service = Audius(online_client(host))
+    link = fetch(host, "Audius", lambda stop: service.track_page(track.remote_id, stop))
+    if link:
+        open_link(host, link)
+
+
+def alternate_search(host, track):
+    from urllib.parse import urlencode
+    from .connectivity import open_link
+    from PySide6.QtWidgets import QMessageBox
+    query = " ".join(filter(None, (track.artist, track.title)))
+    prompt = host.text("No MusicBrainz match. Search Discogs in your browser?") + "\n" + query
+    if QMessageBox.question(host, host.text("Online lookup"), prompt,
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+        open_link(host, "https://www.discogs.com/search/?" + urlencode({"q": query, "type": "release"}))
 
 
 def identify_file(host, track):
@@ -195,23 +222,26 @@ def identify_file(host, track):
         lookup(host, track, None, "details", identified=options[selected][0])
 
 
-def edit_search(host, track, album):
+def edit_search(host, track, album, *, lyrics=False):
     from dataclasses import replace
     from PySide6.QtWidgets import QFormLayout, QLineEdit
 
     dialog = QDialog(host)
-    dialog.setWindowTitle(host.text("Edit MusicBrainz search"))
+    dialog.setWindowTitle(host.text("Edit LRCLIB search" if lyrics else "Edit MusicBrainz search"))
     form = QFormLayout(dialog)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
     fields = {}
     for key, caption in (("title", "Title"), ("artist", "Artist"), ("album", "Album")):
+        if lyrics and key == "album":
+            continue
         field = QLineEdit(getattr(track, key))
         field.setMaxLength(150)
         fields[key] = field
         form.addRow(host.text(caption), field)
     recording = QLineEdit()
     recording.setMaxLength(100)
-    form.addRow(host.text("Recording URL or ID (optional)"), recording)
+    if not lyrics:
+        form.addRow(host.text("Recording URL or ID (optional)"), recording)
     hint = label(host.text("Search terms only. Review changes before applying them."), "muted")
     hint.setWordWrap(True)
     form.addRow(hint)
@@ -234,7 +264,10 @@ def edit_search(host, track, album):
     dialog.resize(min(500, host.screen().availableGeometry().width() - 32), dialog.sizeHint().height())
     if dialog.exec() == QDialog.DialogCode.Accepted:
         terms = replace(track, **{key: field.text().strip() for key, field in fields.items()})
-        lookup(host, track, album, "details", retry=True, terms=terms, identified=recording.text().strip())
+        if lyrics:
+            lookup_lyrics(host, online_client(host), track, alternate=True, terms=terms)
+        else:
+            lookup(host, track, album, "details", retry=True, terms=terms, identified=recording.text().strip())
     dialog.deleteLater()
 
 
@@ -266,7 +299,7 @@ def lookup(host, track, album, kind, *, retry=False, identified=None, terms=None
         if matches is None:
             return
         if not matches:
-            host.notify("No MusicBrainz match. Try Edit MusicBrainz search with a shorter title or artist.")
+            alternate_search(host, search)
             return
         selected = choose(host, "Choose a MusicBrainz release", [caption for _, caption, _ in matches])
         if selected is None:
@@ -335,11 +368,15 @@ def preview_details(host, track, proposed, count, album, release):
         row = label(f"{host.text(title)}  ·  {host.text(source)}  ·  {getattr(track, field) or '—'}  →  {value}")
         row.setTextFormat(Qt.TextFormat.PlainText)
         row.setWordWrap(True)
-        check = QCheckBox(host.text("Apply {field}").format(field=host.text(title)))
+        check = CheckBox(host.text("Apply {field}").format(field=host.text(title)))
         check.setChecked(not getattr(track, field) and count == 1)
         layout.addWidget(row)
         layout.addWidget(check)
         boxes[field] = check
+    if track.server_id:
+        note = label(host.text("Selected fields replace the local match. Provider credits stay unchanged."), "muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
     if not boxes:
         layout.addWidget(label(host.text("The details already match. Apply to remember the release for artwork."), "muted"))
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
@@ -379,12 +416,12 @@ def preview_cover(host, data, count):
     return dialog.exec() == QDialog.DialogCode.Accepted
 
 
-def lookup_lyrics(host, client, track, *, alternate=False):
+def lookup_lyrics(host, client, track, *, alternate=False, terms=None):
     if not alternate and (parse_lyrics(host.db.lyrics_for(track.id)[0]) or (not track.streamed and load_lyrics(track))):
         host.notify("This track already has local lyrics.")
         return
     results = []
-    if profile := host.server_profile(track):
+    if terms is None and (profile := host.server_profile(track)):
         from .server_browser import server_session
 
         server = server_session(host, profile)
@@ -404,7 +441,12 @@ def lookup_lyrics(host, client, track, *, alternate=False):
         picker_title = "Choose server lyrics"
     else:
         picker_title = "Choose lyrics from LRCLIB"
-        results = fetch(host, "LRCLIB", lambda stop: client.lyrics(track, stop))
+        search = terms or track
+        results = fetch(host, "LRCLIB", lambda stop: client.lyrics(search, stop))
+        if results == []:
+            host.notify(host.text("No lyrics found. Try Edit LRCLIB search…") + " — " +
+                        " · ".join(filter(None, (search.title, search.artist))))
+            return
         if results is None:
             return
     selected = choose(host, picker_title, [caption for caption, _ in results])

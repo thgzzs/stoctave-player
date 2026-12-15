@@ -415,10 +415,10 @@ class Catalog:
                                          "listen_queued": "INTEGER NOT NULL DEFAULT 0"},
                     "listenbrainz_pending": {"delivery_unconfirmed": "INTEGER NOT NULL DEFAULT 0",
                                              "route": "TEXT NOT NULL DEFAULT ''", "claim": "TEXT NOT NULL DEFAULT ''"},
-                    "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''",
+                    "online_details": {"stream_metadata": "TEXT NOT NULL DEFAULT '{}'", "recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''",
                                        "lyrics_provider": "TEXT NOT NULL DEFAULT ''", "lyrics_choice": "TEXT NOT NULL DEFAULT ''",
                                        "lyrics_shift": "INTEGER NOT NULL DEFAULT 0"},
-                    "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
+                    "radio_stations": {"station_order": "INTEGER", "directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
                 }.items():
                     available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -596,13 +596,53 @@ class Catalog:
             key = db.execute("SELECT id FROM radio_stations WHERE url=?", (url,)).fetchone()[0]
         return -key
 
+    def edit_station(self, key, name, address, alternate, favorite):
+        from .radio import station_url
+
+        name = " ".join(name.split())[:150]
+        if not name:
+            raise ValueError("Enter a station name.")
+        alternate = station_url(alternate) if alternate.strip() else ""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            old, directory = db.execute("SELECT url,directory_id FROM radio_stations WHERE id=?", (-key,)).fetchone()
+            if address.strip() or not directory or old.startswith(("http://", "https://")):
+                address = station_url(address)
+            else:
+                address = old
+            if alternate == address:
+                raise ValueError("Choose a different backup address.")
+            # A manually replaced address must not be overwritten on directory refresh.
+            db.execute("""UPDATE radio_stations SET name=?,url=?,alternate=?,favorite=?,saved=1,
+                directory_id=? WHERE id=?""", (name, address, alternate, int(favorite),
+                                                directory if address == old else "", -key))
+
+    def move_station(self, key, target):
+        """Move to a saved row, adopting its pinned group when crossing the boundary."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = list(db.execute("""SELECT id,favorite FROM radio_stations WHERE saved=1
+                ORDER BY favorite DESC,station_order IS NULL,station_order,name COLLATE NOCASE,id"""))
+            ids = [row[0] for row in rows]
+            if -key not in ids or -target not in ids or key == target:
+                return
+            index = ids.index(-target)
+            ids.remove(-key)
+            ids.insert(index, -key)
+            db.execute("UPDATE radio_stations SET favorite=? WHERE id=?", (rows[index][1], -key))
+            db.executemany("UPDATE radio_stations SET station_order=? WHERE id=?", enumerate(ids))
+
     def station_links(self, key):
         rows = self.query("SELECT directory_id,alternate FROM radio_stations WHERE id=?", (-key,))
         return rows[0] if rows else ("", "")
 
     def stations(self):
         return [self.station_track(*row) for row in self.query("""SELECT id,url,name,favorite,rating FROM radio_stations
-                    WHERE saved=1 ORDER BY favorite DESC,name COLLATE NOCASE,id""")]
+                    WHERE saved=1 ORDER BY favorite DESC,station_order IS NULL,station_order,name COLLATE NOCASE,id""")]
+
+    def stream_metadata(self, key):
+        rows = self.query("SELECT stream_metadata FROM online_details WHERE track=?", (key,))
+        return json.loads(rows[0][0]) if rows else {}
 
     def online_details(self, key):
         rows = self.query("SELECT release_id,lyrics FROM online_details WHERE track=?", (key,))
@@ -697,7 +737,13 @@ class Catalog:
                                        (track.id,)).fetchone() or ("", "")
                     if confirmed_ids.get(track.id, ("", "")) != saved:
                         raise ValueError("The saved match changed. Review it again before replacing it.")
-                if fields:
+                if track.server_id and release is not None:
+                    # The catalog row is stable across refreshes of the provider and remote ID.
+                    # Store the reviewed match separately from provider credits.
+                    db.execute("""INSERT INTO online_details(track,stream_metadata) VALUES(?,?)
+                        ON CONFLICT(track) DO UPDATE SET stream_metadata=excluded.stream_metadata""",
+                        (track.id, json.dumps(fields)))
+                elif fields:
                     db.execute("UPDATE tracks SET " + ",".join(f"{key}=?" for key in fields) + " WHERE id=?",
                                (*fields.values(), track.id))
                 if cover is not None:

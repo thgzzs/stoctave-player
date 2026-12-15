@@ -143,6 +143,7 @@ class RadioPage(QWidget):
         self.host = host
         self.client = online_client(host)
         self.lookup = InlineLookup(self)
+        self.saved_selection = None
         self.keys = None  # None displays the stations saved in this profile.
         self.tracks = []
         self.layout = stack(self, spacing=8)
@@ -172,7 +173,7 @@ class RadioPage(QWidget):
         self.tools((
             ("Station filters", lambda: filters.setVisible(not filters.isVisible())),
             ("Saved stations", self.saved),
-            ("Open stream URL…", self.open_stream),
+            ("Open radio link…", self.open_stream),
             ("Radio bookmarks…", lambda: radio_bookmarks(host)),
             ("Station library…", self.station_library),
         ))
@@ -216,6 +217,8 @@ class RadioPage(QWidget):
             if results is None:
                 self.status.setText(self.host.text(error))
                 return
+            if self.keys is None and self.listing and self.listing.currentIndex().isValid():
+                self.saved_selection = self.tracks[self.listing.currentIndex().row()].id
             self.keys = results
             self.status.setText(self.host.text("Search results" if self.keys else "No stations matched. Try a different name."))
             self.refresh_local()
@@ -243,8 +246,12 @@ class RadioPage(QWidget):
 
     def saved(self):
         self.cancel_search()
+        returning = self.keys is not None
         self.keys = None
         self.refresh_local()
+        if returning and self.listing and self.saved_selection:
+            self.listing.selectRow(next((i for i, item in enumerate(self.tracks)
+                                         if item.id == self.saved_selection), 0))
 
     def open_stream(self):
         key = ask_station(self.host, saved=True)
@@ -253,29 +260,27 @@ class RadioPage(QWidget):
             self.saved()
 
     def station_library(self):
-        from PySide6.QtWidgets import QInputDialog
         from .ui import PlayerMenu
 
         host = self.host
         menu = PlayerMenu(self)
 
-        def rename(tracks):
-            track = tracks[0]
-            name, accepted = QInputDialog.getText(self, host.text("Rename station"), host.text("Station name"),
-                                                  text=track.title)
-            if accepted and (name := name.strip()[:150]):
-                host.db.write("UPDATE radio_stations SET name=? WHERE id=?", (name, -track.id))
-                host.reload_current()
-                self.refresh_local()
+        def edit(tracks):
+            host.edit_station_address(tracks[0])
+
+        if self.keys is None and self.listing:
+            for caption, step in (("Move up", -1), ("Move down", 1)):
+                menu.addAction(host.text(caption), lambda checked=False, delta=step:
+                               self.move_station(self.listing.currentIndex().row(), delta))
 
         def remove(tracks):
             for track in tracks:
-                host.db.write("UPDATE radio_stations SET saved=0 WHERE id=?", (-track.id,))
+                host.db.write("UPDATE radio_stations SET saved=0,favorite=0 WHERE id=?", (-track.id,))
             self.saved()
 
         menu.addAction(host.text("Import station list…"), self.import_station_list)
         menu.addAction(host.text("Export saved stations…"), self.export_station_list)
-        for name, action in (("Rename station…", rename), ("Remove from saved stations", remove)):
+        for name, action in (("Edit station…", edit), ("Remove from saved stations", remove)):
             item = menu.addAction(host.text(name), lambda _checked=False, call=action: self.selected(call))
             item.setEnabled(self.listing is not None)
         from PySide6.QtGui import QCursor
@@ -330,13 +335,22 @@ class RadioPage(QWidget):
 
         host.run_library_job(lambda stop, _: export_stations(host.db, path, stop), "Exporting stations…", finish)
 
+    def move_station(self, row, delta):
+        if self.keys is not None or not (0 <= row < len(self.tracks) and 0 <= row+delta < len(self.tracks)):
+            return
+        key = self.tracks[row].id
+        self.host.db.move_station(key, self.tracks[row+delta].id)
+        self.refresh_local()
+        self.listing.setFocus()
+        self.host.reload_current()
+
     def refresh_local(self):
         if self.keys is None:
             tracks = self.host.db.stations()
         else:
             lookup = self.host.db.track_map(self.keys)
             tracks = [lookup[key] for key in self.keys if key in lookup]
-        if self.listing and tracks == self.tracks:
+        if self.listing and tracks == self.tracks and bool(self.listing.reorder_station) == (self.keys is None):
             self.model.set_active(self.host.queue.current)
             return
         key = None
@@ -356,6 +370,10 @@ class RadioPage(QWidget):
                                 show_track_credit=False, text_scale=self.host.settings.get("scale", 100))
         self.listing = table(self.model, self.host.settings.get("density") == "Compact")
         self.model.setParent(self.listing)
+        if self.keys is None:
+            self.listing.reorder_station = self.move_station
+            self.listing.setAcceptDrops(True)
+            self.listing.setToolTip(self.host.text("Drag or press Alt+Up/Down to reorder saved stations."))
         self.listing.setColumnHidden(2, True)
         self.listing.setColumnHidden(3, True)
         self.listing.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

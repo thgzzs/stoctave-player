@@ -71,6 +71,14 @@ def retry_delay(header, provider):
     return 2.5 if provider == "MusicBrainz" else 10
 
 
+def simplified_title(title):
+    # Strip common filenames and edition suffixes only on a second pass.
+    cleaned = re.sub(r"^\s*(?:\d{1,2}[-.])?\d{1,3}[ ._-]+", "", title)
+    cleaned = re.sub(r"\s*(?:[([]|[-–—]\s+)(?:\d{4}\s+)?(?:re-?master|feat\.|ft\.|radio edit|deluxe).*",
+                     "", cleaned, flags=re.I).strip()
+    return cleaned or title
+
+
 class OnlineClient:
     def __init__(self, open_url=None):
         self.open_url = open_url or build_opener(ProviderRedirect()).open
@@ -145,9 +153,9 @@ class OnlineClient:
                             if (attempt + 1 < attempts and delay <= (8 if music else 3)
                                     and self.not_before[provider] + 1 < deadline):
                                 continue
-                            if music:
+                            if music or provider == "LRCLIB":
                                 reason = "rate limited" if error.code == 429 else "temporarily unavailable"
-                                raise LookupError(f"MusicBrainz is busy (HTTP {error.code}, {reason}). "
+                                raise LookupError(f"{provider} is busy (HTTP {error.code}, {reason}). "
                                                   f"Try again in {ceil(delay)} seconds. The search did not finish.") from None
                             raise LookupError(f"{provider} is busy. Try again later.") from None
                         connectivity.results[provider] = f"HTTP {error.code}"
@@ -193,11 +201,7 @@ class OnlineClient:
 
         title = track.title.strip()
         if broad:
-            # Strip common filenames and edition suffixes only on a second pass.
-            cleaned = re.sub(r"^\s*(?:\d{1,2}[-.])?\d{1,3}[ ._-]+", "", title)
-            cleaned = re.sub(r"\s*(?:[([]|[-–—]\s+)(?:\d{4}\s+)?(?:re-?master|feat\.|ft\.|radio edit|deluxe).*",
-                             "", cleaned, flags=re.I).strip()
-            title = cleaned or title
+            title = simplified_title(title)
         query = "recording:" + literal(title)
         artist = track.artist.strip()
         if broad:
@@ -249,11 +253,28 @@ class OnlineClient:
                             canceled, limit=2_097_152)
 
     def lyrics(self, track, canceled):
-        params = {"track_name": track.title[:150]}
-        if track.artist:
-            params["artist_name"] = track.artist[:150]
-        url = "https://lrclib.net/api/search?" + urlencode(params)
-        return lyric_choices(self.data("LRCLIB", url, canceled, cache=False), track)
+        title = track.title.strip()[:150]
+        if not title:
+            raise LookupError("Enter a song title.")
+        artist = track.artist.strip()[:150]
+        primary = re.split(r" · | (?:feat\.?|ft\.?|featuring) ", artist, flags=re.I)[0]
+        clean = simplified_title(title)
+        params = {"track_name": title}
+        if artist:
+            params["artist_name"] = artist
+        queries = [params, {"q": " ".join(filter(None, (primary, clean)))}]
+        if primary:
+            queries.append({"track_name": clean})
+        for terms in queries:
+            if canceled.is_set():
+                raise LookupError("Lookup canceled.")
+            url = "https://lrclib.net/api/search?" + urlencode(terms)
+            data = self.data("LRCLIB", url, canceled, cache=False)
+            if not isinstance(data, list):
+                raise LookupError("LRCLIB returned an unreadable result.")
+            if choices := lyric_choices(data, track):
+                return choices
+        return []
 
     def radio_data(self, path, canceled, *, cache=True):
         try:
@@ -374,6 +395,8 @@ def lyric_choices(data, track):
         album = text_field(item.get("albumName"))
         caption = " · ".join(part for part in (text_field(item.get("trackName")), text_field(item.get("artistName")),
                                                  album, f"{duration // 60}:{duration % 60:02d}" if duration else "") if part)
+        if item.get("instrumental") is True:
+            caption += " · Instrumental"
         score = (abs(duration * 1000 - track.duration) if duration and track.duration else 86_400_000,
                  album.casefold() != track.album.casefold(), value != synced)
         results.append((score, caption, value))

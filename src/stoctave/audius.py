@@ -69,6 +69,16 @@ class Audius:
             "genre": text_field(value.get("genre")), "duration": remote_number(value, "duration", 86_400),
         }
 
+    def track_page(self, key, stopped):
+        if not TRACK_ID.fullmatch(key):
+            raise LookupError("Audius does not recognize this track.")
+        result = self.client.data("Audius", f"{PROFILE.url}/tracks/{key}?app_name=Stoctave", stopped)
+        row = result.get("data") if isinstance(result, dict) else None
+        path = row.get("permalink") if isinstance(row, dict) else None
+        if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_.-]+/[^/?#\\\s]+", path):
+            raise LookupError("This track page is unavailable.")
+        return "https://audius.co" + path
+
     @staticmethod
     def resolve(key, open_url=None):
         if not isinstance(key, str) or not TRACK_ID.fullmatch(key):

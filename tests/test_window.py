@@ -747,6 +747,19 @@ class WindowTests(unittest.TestCase):
                 QTest.keyClick(queue_widget(), Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
                 self.assertEqual(window.queue.upcoming[100:], [b, c])
                 self.assertEqual(queue_widget().selection_rows(), [0, 1])
+
+                one, two = [database.station(f"https://example.invalid/{n}", n, saved=True) for n in ("A", "B")]
+                window.navigate("Explore")
+                window.explore_page.switch("Radio")
+                self.qt.processEvents()
+                radio = window.explore_page.pages["Radio"]
+                table = radio.listing
+                window.explore_page.ensureWidgetVisible(table)
+                self.qt.processEvents()
+                points = [table.viewport().mapToGlobal(table.visualRect(table.model().index(i, 1)).center())
+                          for i in (0, 1)]
+                drag(*points)
+                self.wait_for(lambda: [t.id for t in radio.tracks] == [two, one])
             finally:
                 self.close_window(window)
 

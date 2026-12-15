@@ -8,10 +8,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
+    QColorDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QSystemTrayIcon, QTabWidget, QWidget,
 )
 
+from .ui import CheckBox, SettingsTabs
 from .i18n import LANGUAGES
 from .identity import APP_NAME
 from .connectivity import open_link
@@ -21,7 +22,7 @@ from .ui import (RADIUS_XL, RADIUS_TRANSPORT, ActionGrid, ChoiceBox, GlassPanel,
 SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
 
 
-class SettingCheck(QCheckBox):
+class SettingCheck(CheckBox):
     def __init__(self, caption):
         super().__init__()
         self.setAccessibleName(caption)
@@ -69,6 +70,7 @@ class SettingsPage(QWidget):
         row.addWidget(window.control("Back to player", "close", window.leave_preferences))
         self.panel_layout.addWidget(head)
         self.tabs = QTabWidget()
+        self.tabs.setTabBar(SettingsTabs())
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setUsesScrollButtons(True)
         self.tabs.tabBar().setExpanding(False)
@@ -258,7 +260,8 @@ class SettingsPage(QWidget):
 
     def preview(self):
         colors = theme_palette(self.theme.currentData(), self.accent)
-        self.setPalette(widget_palette(colors))
+        self.control_colors = widget_palette(colors)
+        self.setPalette(self.control_colors)
         self.setStyleSheet(stylesheet(colors, self.density.currentData(), self.scale.value()))
         self.accent_button.setText(colors["accent"].upper())
         self.accent_button.setStyleSheet(

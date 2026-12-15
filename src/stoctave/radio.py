@@ -1,5 +1,7 @@
 """Saved Internet radio stations and song bookmarks."""
 import re
+from html.parser import HTMLParser
+from sqlite3 import IntegrityError
 from socket import gaierror
 from ssl import SSLCertVerificationError
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -9,7 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem
 from PySide6.QtCore import Qt
 
-from .ui import button, label, stack
+from .ui import CheckBox, button, label, stack
 
 
 def station_url(value):
@@ -33,13 +35,49 @@ PLAYLIST_SUFFIXES = (".pls", ".m3u", ".m3u8")
 from . import connectivity
 
 
+class AudioLinks(HTMLParser):
+    """Read only explicit media references. Never run scripts or load linked pages."""
+    def __init__(self, base):
+        super().__init__()
+        self.base = base
+        self.links = []
+        self.audio = False
+
+    def handle_endtag(self, tag):
+        if tag == "audio":
+            self.audio = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "audio":
+            self.audio = True
+        if tag == "audio" or (tag == "source" and self.audio):
+            value = attrs.get("src")
+        elif tag == "meta" and attrs.get("property") in ("og:audio", "og:audio:url", "og:audio:secure_url"):
+            value = attrs.get("content")
+        elif tag == "a" and (attrs.get("href") or "").split("?")[0].lower().endswith(PLAYLIST_SUFFIXES):
+            value = attrs.get("href")
+        else:
+            return
+        if not value or len(self.links) >= 10:
+            return
+        try:
+            url = station_url(urljoin(self.base, value.strip()))
+        except ValueError:
+            return
+        if url != self.base and url not in self.links:
+            self.links.append(url)
+
+
 class StationRedirect(HTTPRedirectHandler):
+    max_redirections = 4
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         connectivity.require_network()
         return super().redirect_request(req, fp, code, msg, headers, station_url(newurl))
 
 
-def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
+def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False, page=False):
     """Resolve a station playlist, including links without a file extension."""
     is_playlist = urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES)
     if not is_playlist and not inspect and not probe_only:
@@ -52,13 +90,18 @@ def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
         with opener(request, timeout=5) as reply:
             resolved = station_url(reply.geturl())
             content = reply.headers.get_content_type()
-            if content == "text/html":
+            if content in ("text/html", "application/xhtml+xml"):
+                if page and not probe_only:
+                    parser = AudioLinks(resolved)
+                    parser.feed(reply.read(262144).decode("utf-8", "replace"))
+                    if parser.links:
+                        return parser.links
                 raise ValueError("This address opens a web page. Enter the station’s audio or playlist URL.")
             playlist_type = content in ("audio/x-scpls", "audio/x-mpegurl", "audio/mpegurl",
                                         "application/vnd.apple.mpegurl", "application/x-mpegurl",
                                         "application/pls+xml")
             if probe_only or not (is_playlist or playlist_type or content == "text/plain"):
-                return [resolved]
+                return [url if page else resolved]
             data = reply.read(65537)
     except HTTPError as error:
         with error:
@@ -109,25 +152,86 @@ def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
 
 
 def ask_station(host, *, saved=False):
-    caption = host.text("Enter a direct audio stream or station playlist URL (HTTP or HTTPS).")
-    value, accepted = QInputDialog.getText(host, host.text("Open stream URL"), caption)
+    from .lookup import choose, fetch
+
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Open radio link"))
+    form = QFormLayout(dialog)
+    address = QLineEdit()
+    address.setMaxLength(2048)
+    form.addRow(host.text("Station link"), address)
+    inspect = CheckBox(host.text("Find audio links on this page"))
+    form.addRow(inspect)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    dialog.resize(min(420, host.screen().availableGeometry().width()-32), dialog.sizeHint().height())
+    accepted = dialog.exec()
+    dialog.deleteLater()
     if not accepted:
         return None
     try:
-        url = station_url(value)
+        url = station_url(address.text())
     except ValueError as exc:
         host.notify(str(exc))
         return None
+    if inspect.isChecked():
+        urls = fetch(host, host.text("Station link"), lambda stop: stream_candidates(url, inspect=True, page=True))
+        if not urls:
+            return None
+        index = choose(host, "Choose a stream", urls) if len(urls) > 1 else 0
+        if index is None:
+            return None
+        url = urls[index]
     name = urlsplit(url).hostname
-    if name in ("zeno.fm", "www.zeno.fm") and urlsplit(url).path.startswith("/radio/"):
-        host.notify("For Zeno, paste the direct audio link from stream.zeno.fm.")
-        return None
     if saved:
         value, accepted = QInputDialog.getText(host, host.text("Save station"), host.text("Station name"), text=name)
         if not accepted:
             return None
         name = " ".join(value.split())[:150] or name
     return host.db.station(url, name, saved=saved)
+
+
+def edit_station(host, track):
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Edit station…"))
+    form = QFormLayout(dialog)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    name = QLineEdit(track.title)
+    name.setMaxLength(150)
+    address = QLineEdit(track.path if track.path.startswith(("http://", "https://")) else "")
+    directory, alternate = host.db.station_links(track.id)
+    backup = QLineEdit(alternate)
+    for caption, field in (("Station name", name), ("Stream URL", address), ("Backup URL", backup)):
+        form.addRow(host.text(caption), field)
+    favorite = CheckBox(host.text("Pin to favorites"))
+    favorite.setChecked(bool(track.favorite))
+    form.addRow(favorite)
+    if directory:
+        note = label(host.text("Changing the stream address disconnects directory updates."), "muted")
+        note.setWordWrap(True)
+        form.addRow(note)
+    error = label("", "muted")
+    error.setWordWrap(True)
+    form.addRow(error)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+    def save():
+        try:
+            host.db.edit_station(track.id, name.text(), address.text(), backup.text(), favorite.isChecked())
+        except ValueError as exc:
+            error.setText(host.text(str(exc)))
+        except IntegrityError:
+            error.setText(host.text("Another station already uses that address."))
+        else:
+            dialog.accept()
+    buttons.accepted.connect(save)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    dialog.resize(min(480, host.screen().availableGeometry().width()-32), dialog.sizeHint().height())
+    accepted = dialog.exec()
+    dialog.deleteLater()
+    return accepted
 
 
 def radio_bookmarks(host):

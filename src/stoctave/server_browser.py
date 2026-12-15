@@ -5,9 +5,10 @@ from uuid import uuid4
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt, QTimer
 from PySide6.QtGui import QImageReader
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
                                QListWidget, QListWidgetItem, QWidget)
 
+from .ui import CheckBox
 from .library import MusicServer
 from .lookup import InlineLookup, fetch
 from .navidrome import BROWSE_VIEWS, SERVER_PAGE, Subsonic, UnsupportedBrowse, remote_text, server_url
@@ -40,7 +41,7 @@ def sign_in(host, profile=None):
     hint = label(host.text("For Koel, use your email and the generated key from Profile → Subsonic. Ampache uses its Subsonic password."), "muted")
     hint.setWordWrap(True)
     layout.addWidget(hint)
-    remember = QCheckBox(host.text("Remember in system credential store"))
+    remember = CheckBox(host.text("Remember in system credential store"))
     layout.addWidget(remember)
     status = label("", "muted")
     status.setWordWrap(True)
