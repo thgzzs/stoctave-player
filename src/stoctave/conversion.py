@@ -29,13 +29,15 @@ def available(binary):
     return [name for name, (_, codec, _, _) in FORMATS.items() if codec in encoders]
 
 
-def plan(tracks, folder, template, fmt):
+def plan(tracks, folder, template, fmt, *, stopped=None):
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError("Choose an existing output folder.")
     result = []
     seen = set()
     for track in tracks:
+        if stopped and stopped():
+            return []
         if track.streamed or track.cue_path or not Path(track.path).is_file():
             raise ValueError("Select complete local audio files.")
         values = {"title": track.title, "artist": track.artist, "album": track.album,
@@ -163,6 +165,53 @@ def convert(binary, jobs, fmt, rate, quality, stopped, progress, report=None):
     return done, errors, stopped()
 
 
+class ConversionPreview:
+    """Debounce changes and run at most one filesystem check per dialog."""
+    def __init__(self, parent, tracks, render):
+        from PySide6.QtCore import QTimer
+        self.tracks = tracks
+        self.render = render
+        self.timer = QTimer(parent)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.poll)
+        self.pending = self.worker = self.cancel = None
+        self.result = None
+
+    def stop(self):
+        self.timer.stop()
+        self.pending = None
+        if self.cancel:
+            self.cancel.set()
+
+    def request(self, folder, template, fmt):
+        self.stop()
+        if folder:
+            self.pending = folder, template, fmt
+            self.timer.start(160)
+
+    def poll(self):
+        from threading import Event, Thread
+        if self.worker and self.worker.is_alive():
+            self.timer.start(40)
+            return
+        if self.pending:
+            args, self.pending = self.pending, None
+            self.cancel = Event()
+            self.worker = Thread(target=self.check, args=(args, self.cancel), daemon=True,
+                                 name="Stoctave conversion preview")
+            self.worker.start()
+            self.timer.start(40)
+        elif self.cancel and not self.cancel.is_set():
+            self.render(*self.result)
+
+    def check(self, args, cancel):
+        try:
+            jobs = plan(self.tracks, *args, stopped=cancel.is_set)
+            self.result = ([str(dest) for _, dest in jobs[:50]], len(jobs))
+        except (ValueError, OSError) as exc:
+            self.result = ([str(exc)], 0)
+
+
 def show_converter(host, tracks):
     from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                    QLineEdit, QMessageBox, QPlainTextEdit)
@@ -227,14 +276,18 @@ def show_converter(host, tracks):
     submit.setText(t("Convert audio"))
     form.addRow(buttons)
 
+    def render(paths, count):
+        if count > len(paths):
+            paths.append(t("Showing the first 50 files.") + f" (50/{count})")
+        preview.setPlainText("\n".join(paths))
+        submit.setEnabled(bool(count))
+
+    checker = ConversionPreview(dialog, tracks, render)
+
     def refresh():
-        try:
-            jobs = plan(tracks, output.text(), template.text(), fmt.currentText()) if output.text() else []
-            preview.setPlainText("\n".join(str(dest) for _, dest in jobs))
-            submit.setEnabled(bool(jobs))
-        except ValueError as exc:
-            preview.setPlainText(str(exc))
-            submit.setEnabled(False)
+        submit.setEnabled(False)
+        preview.setPlainText(t("Checking files…") if output.text() else "")
+        checker.request(output.text(), template.text(), fmt.currentText())
 
     def change():
         name = fmt.currentText()
@@ -266,22 +319,22 @@ def show_converter(host, tracks):
     change()
     dialog.resize(min(host.screen().availableGeometry().width()-32, 540), dialog.sizeHint().height())
     accepted = dialog.exec()
+    checker.stop()
+    paths = output.text(), template.text(), fmt.currentText()
+    rate, depth = sample.currentData(), quality.currentData()
     dialog.deleteLater()
-    if not accepted:
+    if not accepted or not submit.isEnabled():
         return
-    try:
-        jobs = plan(tracks, output.text(), template.text(), fmt.currentText())
-    except ValueError as exc:
-        host.notify(str(exc))
-        return
-    args = binary, jobs, fmt.currentText(), sample.currentData(), quality.currentData()
-
     report = []
+
+    def run(stop, progress):
+        jobs = plan(tracks, *paths, stopped=stop)
+        return convert(binary, jobs, paths[2], rate, depth, stop, progress, report)
 
     def finish(result):
         count, errors, canceled = result
         status = t("Canceled") if canceled else t("Converted")
-        host.notify(f"{status} · {count}/{len(jobs)}")
+        host.notify(f"{status} · {count}/{len(tracks)}")
         if errors or report:
             box = QMessageBox(host)
             box.setWindowTitle(t("Convert audio"))
@@ -296,4 +349,4 @@ def show_converter(host, tracks):
             box.setDetailedText("\n\n".join(sections))
             box.exec()
 
-    host.run_library_job(lambda stop, progress: convert(*args, stop, progress, report), t("Converting audio…"), finish)
+    host.run_library_job(run, t("Converting audio…"), finish)

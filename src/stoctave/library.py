@@ -441,6 +441,7 @@ class Catalog:
                         json_type(payload,'$.listened_at')='integer' AND json_extract(payload,'$.listened_at') BETWEEN 1 AND 253402300799
                         ELSE 0 END""")
                     db.execute("PRAGMA user_version=1")
+                db.execute("CREATE INDEX IF NOT EXISTS station_positions ON radio_stations(favorite,station_order) WHERE saved=1")
                 db.execute("CREATE INDEX IF NOT EXISTS by_size ON tracks(size) WHERE missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")
@@ -619,18 +620,44 @@ class Catalog:
 
     def move_station(self, key, target):
         """Move to a saved row, adopting its pinned group when crossing the boundary."""
+        if key == target:
+            return False
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            rows = list(db.execute("""SELECT id,favorite FROM radio_stations WHERE saved=1
-                ORDER BY favorite DESC,station_order IS NULL,station_order,name COLLATE NOCASE,id"""))
-            ids = [row[0] for row in rows]
-            if -key not in ids or -target not in ids or key == target:
-                return
-            index = ids.index(-target)
-            ids.remove(-key)
-            ids.insert(index, -key)
-            db.execute("UPDATE radio_stations SET favorite=? WHERE id=?", (rows[index][1], -key))
-            db.executemany("UPDATE radio_stations SET station_order=? WHERE id=?", enumerate(ids))
+            source, dest = -key, -target
+            endpoints = {i: (pin, rank) for i, pin, rank in db.execute(
+                "SELECT id,favorite,station_order FROM radio_stations WHERE saved=1 AND id IN (?,?)", (source, dest))}
+            if len(endpoints) != 2:
+                return False
+            pin, start = endpoints[source]
+            group, end = endpoints[dest]
+            if pin == group and start is not None and end is not None:
+                rows = db.execute("""SELECT id,station_order FROM radio_stations
+                    WHERE saved=1 AND favorite=? AND station_order BETWEEN ? AND ?
+                    ORDER BY station_order""", (pin, min(start, end), max(start, end))).fetchall()
+                ranks = [rank for _, rank in rows]
+                if len(set(ranks)) == len(rows):
+                    ids = [i for i, _ in rows]
+                    if start < end:
+                        ids.append(ids.pop(0))
+                    else:
+                        ids.insert(0, ids.pop())
+                    db.executemany("UPDATE radio_stations SET station_order=? WHERE id=?", zip(ranks, ids))
+                    return True
+
+            # Unranked imports, ties from restored stations, or a change of pinned group.
+            rows = db.execute("""SELECT id,station_order FROM radio_stations WHERE saved=1
+                ORDER BY favorite DESC,station_order IS NULL,station_order,name COLLATE NOCASE,id""").fetchall()
+            old = dict(rows)
+            ids = list(old)
+            index = ids.index(dest)
+            ids.remove(source)
+            ids.insert(index, source)
+            if pin != group:
+                db.execute("UPDATE radio_stations SET favorite=? WHERE id=?", (group, source))
+            db.executemany("UPDATE radio_stations SET station_order=? WHERE id=?",
+                           ((rank, i) for rank, i in enumerate(ids) if old[i] != rank))
+            return True
 
     def station_links(self, key):
         rows = self.query("SELECT directory_id,alternate FROM radio_stations WHERE id=?", (-key,))
@@ -1030,7 +1057,10 @@ class Catalog:
     def playlist_reorder(self, playlist, item_ids, remove=(), *, expected=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            original = self.playlist_order(db, playlist)
+            rows = db.execute("""SELECT id,coalesce(track,-station),position FROM playlist_tracks
+                               WHERE playlist=? ORDER BY position,id""", (playlist,)).fetchall()
+            original = [(key, track) for key, track, _ in rows]
+            positions = {key: pos for key, _, pos in rows}
             tracks = dict(original)
             if expected is not None and tuple(tracks) != tuple(expected):
                 return False
@@ -1041,7 +1071,7 @@ class Catalog:
                 return True
             db.executemany("DELETE FROM playlist_tracks WHERE playlist=? AND id=?", ((playlist, key) for key in remove))
             db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
-                           ((index, playlist, key) for index, key in enumerate(item_ids)))
+                           ((index, playlist, key) for index, key in enumerate(item_ids) if positions[key] != index))
             self.save_playlist_edit(db, playlist, original, committed)
             return True
 

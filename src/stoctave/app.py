@@ -130,6 +130,9 @@ class Window(QMainWindow):
         self.dsp = DEFAULT_DSP | self.settings.get("dsp", {})
         self.queue = PlayQueue(self.state)
         self.queue_dirty = False
+        self.queue_save_timer = QTimer(self)
+        self.queue_save_timer.setSingleShot(True)
+        self.queue_save_timer.timeout.connect(self.save_state)
         self.saved_preferences = dict(self.settings)
         self.saved_position = stored.get("play_offset", self.state.get("offset", 0))
         self.current = None
@@ -1867,6 +1870,7 @@ class Window(QMainWindow):
         self.update_sidebars()
 
     def update_inspector(self):
+        self.refresh_queue_rows = None
         self.empty(self.inspect_layout)
         tint = self.art.ambient(self.current.artwork) if self.current and self.inspect_view == "Playing" else self.colors()["tint"]
         self.inspector.set_tint(tint, animate=self.motion_enabled())
@@ -2043,7 +2047,8 @@ class Window(QMainWindow):
         listing.setAccessibleDescription(self.text("Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it."))
         listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         listing.setTextElideMode(Qt.TextElideMode.ElideRight)
-        for index, key in enumerate(keys, start):
+
+        def describe(item, key):
             track = lookup.get(key)
             name = track.title if track else self.text("Unavailable track")
             credit = (track.credit or self.text("Unknown artist")) if track else ""
@@ -2055,10 +2060,14 @@ class Window(QMainWindow):
                 status = self.text("File missing" if track.missing == 1 else "Location unavailable")
                 credit = f"{credit} · {status}"
             title = " · ".join(filter(None, (name, credit)))
-            item = QListWidgetItem(title)
+            item.setText(title)
             item.setToolTip(f"{title}\n{track.path}" if track and not track.streamed else title)
-            item.setData(Qt.ItemDataRole.UserRole, index)
             item.setData(QUEUE_DISPLAY, (track.artwork if track else "", name, credit))
+
+        for index, key in enumerate(keys, start):
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            describe(item, key)
             listing.addItem(item)
         listing.itemActivated.connect(lambda item: self.jump_queue(item.data(Qt.ItemDataRole.UserRole)))
         listing.rows_dropped.connect(lambda before: self.reorder_queue(self.queue_selection, start + before))
@@ -2103,6 +2112,32 @@ class Window(QMainWindow):
         def selected_rows_changed():
             self.queue_selection = [start + row for row in listing.selection_rows()]
 
+        def refresh_rows():
+            if start != self.queue_page * count:
+                return False
+            page = self.queue.upcoming[start:start + count]
+            if len(page) != len(keys) or not set(page).issubset(keys):
+                return False
+            # Keep position roles, row geometry and the viewport. Signal-block selection
+            # while restoring it so a selection spanning two pages stays intact.
+            with QSignalBlocker(listing):
+                for row, key in enumerate(page):
+                    if keys[row] != key:
+                        describe(listing.item(row), key)
+                keys[:] = page
+                listing.clearSelection()
+                visible = [i - start for i in self.queue_selection if start <= i < start + len(page)]
+                if visible:
+                    listing.setCurrentRow(visible[0])
+                    for row in visible:
+                        listing.item(row).setSelected(True)
+                    listing.scrollToItem(listing.item(visible[0]))
+            update_recovery()
+            listing.setFocus()
+            self.queue_focus = False
+            return True
+
+        self.refresh_queue_rows = refresh_rows
         listing.itemSelectionChanged.connect(selected_rows_changed)
         listing.currentItemChanged.connect(lambda *_: update_recovery())
         update_recovery()
@@ -2742,7 +2777,19 @@ class Window(QMainWindow):
         if selection := operation(edit.selection, target):
             if undo := edit.finish(self.queue):
                 self.queue_undo = undo
-                self.queue_edited(selection, focus=True, can_undo=True)
+                self.queue_selection = selection
+                self.queue_page = selection[0] // QUEUE_PAGE_SIZE
+                self.queue_focus = True
+                self.queue_dirty = True
+                # A missing first entry can make a later row the real preload target.
+                if self.current and (edit.before[0][0] != self.queue.upcoming[0]
+                                     or getattr(self, "prepared_key", None) != self.queue.upcoming[0]):
+                    self.prepare_following()
+                if self.refresh_queue_rows and not self.refresh_queue_rows():
+                    self.update_inspector()
+                # Bound the delay even if a key is held down. closeEvent also saves.
+                if not self.queue_save_timer.isActive():
+                    self.queue_save_timer.start(200)
 
     def insert_in_queue(self, ids, before):
         ids = [key for key in ids if key > 0]
@@ -4069,91 +4116,62 @@ class Window(QMainWindow):
         menu.exec(self.cursor().pos())
 
     def edit_order(self, key, name):
+        from .playlist_editor import PlaylistEditor
+
         dialog = QDialog(self)
         dialog.resize(520, 475)
         dialog.setWindowTitle(f"Edit {name}")
         layout = stack(dialog, margins=15, spacing=10)
         layout.addWidget(label(self.text("Drag tracks to reorder them."), "muted"))
-        listing = QListWidget()
-        listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         originals = self.db.playlist_items(key)
         descriptions = {item_id: f"{title}  ·  {artist or 'Unknown artist'}" + ("  (missing)" if missing else "")
                         for item_id, _track_id, title, artist, missing in originals}
 
-        def fill(order):
-            listing.clear()
-            for key in order:
-                item = QListWidgetItem(descriptions[key])
-                item.setData(Qt.ItemDataRole.UserRole, key)
-                listing.addItem(item)
-
-        def order():
-            return tuple(listing.item(i).data(Qt.ItemDataRole.UserRole) for i in range(listing.count()))
-
-        fill(descriptions)
+        listing = PlaylistEditor(descriptions)
         layout.addWidget(listing, 1)
-        states, position = [order()], 0
-        limit = max(3, min(35, 100_000 // max(1, len(descriptions))))
-        timer = QTimer(dialog)
-        timer.setSingleShot(True)
-
-        def update_buttons():
-            undo.setEnabled(position > 0)
-            redo.setEnabled(position + 1 < len(states))
-
-        def record():
-            nonlocal position
-            snapshot = order()
-            if snapshot != states[position]:
-                del states[position + 1:]
-                states.append(snapshot)
-                if len(states) > limit:
-                    states.pop(0)
-                position = len(states) - 1
-            update_buttons()
-
-        def restore(step):
-            nonlocal position
-            timer.stop()
-            record()
-            target = position + step
-            if 0 <= target < len(states):
-                position = target
-                fill(states[position])
-                timer.stop()
-            update_buttons()
-
-        def remove():
-            rows = sorted((listing.row(item) for item in listing.selectedItems()), reverse=True)
-            for index in rows:
-                listing.takeItem(index)
-            timer.stop()
-            record()
-
         tools = QWidget()
         row = stack(tools, horizontal=True, spacing=6)
-        row.addWidget(button("Remove selected", remove))
-        undo = button("Undo", lambda: restore(-1))
-        redo = button("Redo", lambda: restore(1))
+        row.addWidget(button(self.text("Remove selected"), listing.remove))
+        undo = button(self.text("Undo"), lambda: listing.restore(-1))
+        redo = button(self.text("Redo"), lambda: listing.restore(1))
+        undo.setEnabled(False)
+        redo.setEnabled(False)
+        def update_actions(back, forward):
+            undo.setEnabled(back)
+            redo.setEnabled(forward)
+
+        listing.history_changed.connect(update_actions)
         row.addWidget(undo)
         row.addWidget(redo)
         row.addStretch()
         layout.addWidget(tools)
-        update_buttons()
-        timer.timeout.connect(record)
-        for signal in (listing.model().rowsMoved, listing.model().rowsInserted, listing.model().rowsRemoved):
-            signal.connect(lambda *args: timer.start(0))
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         actions.accepted.connect(dialog.accept)
         actions.rejected.connect(dialog.reject)
         layout.addWidget(actions)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            final = order()
-            if self.db.playlist_reorder(key, final, remove=set(descriptions) - set(final), expected=descriptions):
-                self.render()
-            else:
-                self.notify("The playlist changed while it was being edited.")
+            final = listing.order()
+            expected = tuple(descriptions)
+            catalog = self.db
+
+            def commit(stop, progress):
+                return catalog.playlist_reorder(key, final, remove=set(expected) - set(final), expected=expected)
+
+            def finish(saved):
+                if saved:
+                    self.render()
+                else:
+                    self.notify("The playlist changed while it was being edited.")
+
+            if final != expected:
+                if len(expected) >= 1000 and not (self.maintenance or self.scan_thread):
+                    self.run_library_job(commit, self.text("Saving playlist…"), finish)
+                else:
+                    try:
+                        finish(commit(None, None))
+                    except DatabaseError as exc:
+                        self.notify(str(exc))
+        dialog.deleteLater()
 
     def undo_playlist(self, key, *, redo=False):
         if self.db.undo_playlist(key, redo=redo):
@@ -4593,6 +4611,7 @@ class Window(QMainWindow):
             self.saved_preferences = settings
         offset = 0 if self.current and self.current.id != self.queue.current else self.position
         if self.queue_dirty:
+            self.queue_save_timer.stop()
             self.db.configure("session", dict(self.queue.dump(), offset=offset))
             self.queue_dirty = False
         if offset != self.saved_position:

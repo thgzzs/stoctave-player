@@ -1,6 +1,9 @@
 """Browse online sources in the main player pane."""
 from __future__ import annotations
 
+from dataclasses import replace
+import sqlite3
+
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QFormLayout, QFrame, QLineEdit, QScrollArea, QWidget
 
@@ -338,11 +341,29 @@ class RadioPage(QWidget):
     def move_station(self, row, delta):
         if self.keys is not None or not (0 <= row < len(self.tracks) and 0 <= row+delta < len(self.tracks)):
             return
-        key = self.tracks[row].id
-        self.host.db.move_station(key, self.tracks[row+delta].id)
-        self.refresh_local()
+        if not delta:
+            return
+        track, target = self.tracks[row], self.tracks[row + delta]
+        try:
+            moved = self.host.db.move_station(track.id, target.id)
+        except sqlite3.Error:
+            self.host.notify(self.host.text("Could not save station order."))
+            return
+        if not moved:
+            self.refresh_local()
+            return
+        changed = track.favorite != target.favorite
+        if changed:
+            track = replace(track, favorite=target.favorite)
+        bar = self.listing.verticalScrollBar()
+        offset = bar.value()
+        self.model.move_station(self.tracks, row, row + delta, track)
+        bar.setValue(offset)
         self.listing.setFocus()
-        self.host.reload_current()
+        if self.listing.currentIndex().row() == row + delta:
+            self.listing.scrollTo(self.listing.currentIndex())
+        if changed and self.host.current and self.host.current.id == track.id:
+            self.host.reload_current()
 
     def refresh_local(self):
         if self.keys is None:

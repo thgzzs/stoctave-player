@@ -151,6 +151,159 @@ class PlayerChecks(unittest.TestCase):
         finally:
             window.quit_player()
 
+    def test_station_moves_reuse_table_and_bound_writes(self):
+        from stoctave.explore import RadioPage
+        from stoctave.library import PAGE
+        with closing(self.db.connect()) as db, db:
+            db.executemany("INSERT INTO radio_stations(url,name,saved) VALUES(?,?,1)",
+                           ((f"https://test.invalid/{i}", f"{i:04}") for i in range(PAGE * 3)))
+        window = self.window()
+        try:
+            page = RadioPage(window)
+            table = page.listing
+            table.selectRow(0)
+            first = page.tracks[0].id
+            page.move_station(0, PAGE - 1)
+            self.assertIs(page.listing, table)
+            self.assertEqual(table.currentIndex().row(), PAGE - 1)
+            self.assertEqual(page.model.track_at(PAGE - 1).id, first)
+            other = page.model.track_at(PAGE).id
+            statements = []
+            connect = self.db.connect
+
+            def traced():
+                connection = connect()
+                connection.set_trace_callback(statements.append)
+                return connection
+
+            with patch.object(self.db, "connect", traced):
+                page.move_station(PAGE - 1, 0)
+                self.assertFalse(statements)
+                page.move_station(PAGE - 1, 1)
+            self.assertEqual(sum(s.startswith("UPDATE radio_stations") for s in statements), 2)
+            self.assertEqual(page.model.track_at(PAGE - 1).id, other)
+            self.assertEqual(page.model.track_at(PAGE).id, first)
+            self.assertEqual(table.currentIndex().row(), PAGE)
+            for _ in range(4):
+                page.move_station(PAGE, -1)
+                page.move_station(PAGE - 1, 1)
+            self.db.write("UPDATE radio_stations SET favorite=1 WHERE id=?", (-page.tracks[0].id,))
+            page.refresh_local()
+            page.move_station(PAGE, -PAGE)
+            self.assertTrue(page.tracks[0].favorite)
+            self.assertEqual(page.tracks[0].id, first)
+            self.assertEqual(Catalog(self.db.directory).stations(), page.tracks)
+            self.db.write("""CREATE TRIGGER fail_move BEFORE UPDATE OF station_order ON radio_stations
+                          BEGIN SELECT RAISE(ABORT, 'rollback'); END""")
+            with patch.object(window, "notify") as notify:
+                page.move_station(0, 2)
+                notify.assert_called_once()
+            self.assertEqual(self.db.stations(), page.tracks)
+        finally:
+            window.quit_player()
+
+    def test_queue_moves_keep_view_preload_and_flush_on_exit(self):
+        from stoctave.ui import QueueList
+        a, b, c, d = self.locals()
+        w = self.window()
+        try:
+            w.play_collection([a, b, c, d, c])
+            w.show_inspector("Queue")
+            view = w.inspector.findChildren(QueueList)[-1]
+            with patch.object(w, "prepare_following", wraps=w.prepare_following) as preload:
+                w.move_queue([1], 1)
+                self.assertIs(w.inspector.findChildren(QueueList)[-1], view)
+                self.assertEqual(view.selection_rows(), [2])
+                preload.assert_not_called()
+                w.reorder_queue([1], 0)
+                preload.assert_called_once()
+                self.assertEqual(w.prepared_key, d)
+                self.assertEqual(view.selection_rows(), [0])
+            self.assertTrue(w.queue_save_timer.isActive())
+            w.undo_queue()
+            self.assertEqual(w.queue.upcoming, [b, d, c, c])
+            w.shuffle_button.click()
+            w.move_queue([0], 1)
+            expected = w.queue.snapshot()
+        finally:
+            w.quit_player()
+        self.assertEqual(PlayQueue(self.db.setting("session")).snapshot(), expected)
+
+    def test_playlist_delta_history_and_drop_markers(self):
+        from stoctave.playlist_editor import PlaylistEditor
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QDragLeaveEvent
+        view = PlaylistEditor({i: "Repeated title" for i in range(100)})
+        self.addCleanup(view.close)
+        view.resize(250, 130)
+        view.show()
+        self.app.processEvents()
+        view.setCurrentRow(1)
+        view.item(3).setSelected(True)
+        view.move_before(6)
+        self.assertEqual(view.order()[:6], (0, 2, 4, 5, 1, 3))
+        view.remove()
+        self.assertEqual(view.order()[:5], (0, 2, 4, 5, 6))
+        view.restore(-1)
+        view.restore(-1)
+        self.assertEqual(view.order(), tuple(range(100)))
+        view.restore(1)
+        view.step(-1)
+        self.assertEqual(view.order()[:6], (0, 2, 4, 1, 3, 5))
+        view.restore(1)
+        self.assertEqual(view.count(), 100)
+        view.scrollToTop()
+        point = QPoint(15, view.viewport().height() - 2)
+        view.edge_scroll.follow(point)
+        view.edge_scroll.advance()
+        self.assertGreater(view.verticalScrollBar().value(), 0)
+        with patch.object(view, "marker_y", wraps=view.marker_y) as marker:
+            view.set_drop_row(view.drop_row)
+            marker.assert_not_called()
+        view.dragLeaveEvent(QDragLeaveEvent())
+        self.assertFalse(view.edge_scroll.isActive())
+        self.assertIsNone(view.drop_row)
+        view.clear()
+        view.drag_target(point)
+        self.assertEqual(view.drop_row, 0)
+
+    def test_preview_coalesces_slow_checks_and_discards_stale_results(self):
+        from stoctave.conversion import ConversionPreview
+        from PySide6.QtWidgets import QWidget
+        from threading import current_thread
+        parent = QWidget()
+        self.addCleanup(parent.close)
+        render = Mock()
+        preview = ConversionPreview(parent, [], render)
+        started, proceed = Event(), Event()
+        main = current_thread()
+        calls = []
+
+        def slow(tracks, folder, template, fmt, stopped):
+            calls.append((template, current_thread() is main))
+            started.set()
+            proceed.wait(3)
+            return [(None, str(i)) for i in range(500)]
+
+        with patch("stoctave.conversion.plan", side_effect=slow):
+            preview.request("dir", "old", "WAV")
+            preview.poll()
+            self.assertTrue(started.wait(2))
+            preview.request("dir", "intermediate", "WAV")
+            preview.request("dir", "latest", "WAV")
+            preview.poll()
+            proceed.set()
+            preview.worker.join(3)
+            preview.poll()
+            render.assert_not_called()
+            preview.worker.join(3)
+            preview.poll()
+            self.assertEqual(calls, [("old", False), ("latest", False)])
+            render.assert_called_once_with([str(i) for i in range(50)], 500)
+            preview.request("dir", "canceled", "FLAC")
+            preview.stop()
+            self.assertFalse(preview.timer.isActive())
+
     def test_metadata_and_progressive_waveform_are_scoped_to_the_source(self):
         from stoctave.waveform import WaveformLoader
         from stoctave.audius import PROFILE as public

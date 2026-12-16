@@ -2,6 +2,10 @@
 
 See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
 
+## Stoctave 0.13.1
+
+[Release notes and installation](release-0.13.1.md) · [Reordering measurements](verification-0.13.1.md)
+
 ## Stoctave 0.13.0
 
 [Release notes and installation](release-0.13.0.md)

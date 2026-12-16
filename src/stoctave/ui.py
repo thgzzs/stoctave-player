@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QDrag, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
 from PySide6.QtWidgets import QCheckBox, QStyleOptionButton, QTabBar, QStyleOptionTab, QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
@@ -1838,6 +1838,37 @@ class QueueArtwork(QStyledItemDelegate):
         painter.restore()
 
 
+class EdgeScroll(QTimer):
+    """Keep custom drop targets moving while the pointer rests near an edge."""
+    def __init__(self, view):
+        super().__init__(view)
+        self.setInterval(40)
+        self.timeout.connect(self.advance)
+
+    def follow(self, point):
+        self.point = point
+        view = self.parent()
+        self.direction = -1 if point.y() < 18 else 1 if point.y() >= view.viewport().height() - 18 else 0
+        if not self.direction:
+            self.stop()
+        elif not self.isActive():
+            self.start()
+
+    def advance(self):
+        view = self.parent()
+        if not view.isVisible():
+            self.stop()
+            return
+        bar = view.verticalScrollBar()
+        step = 12 if view.verticalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel else 1
+        old = bar.value()
+        bar.setValue(old + self.direction * step)
+        if bar.value() != old:
+            view.drag_target(self.point)
+        else:
+            self.stop()
+
+
 class QueueList(QListWidget):
     tracks_dropped = Signal(list, int)
     rows_dropped = Signal(int)
@@ -1851,6 +1882,7 @@ class QueueList(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.drop_row = None
+        self.edge_scroll = EdgeScroll(self)
         if art is not None:
             self.setItemDelegate(QueueArtwork(self, art, cover_size, text_scale))
             self.setUniformItemSizes(True)
@@ -1897,25 +1929,39 @@ class QueueList(QListWidget):
         if action == Qt.DropAction.IgnoreAction:
             return
         point = event.position().toPoint()
-        item = self.itemAt(point)
-        self.drop_row = self.count() if item is None else self.row(item) + (
-            point.y() > self.visualItemRect(item).center().y())
-        self.viewport().update()
+        self.edge_scroll.follow(point)
+        self.drag_target(point)
         event.setDropAction(action)
         event.accept()
 
+    def drag_target(self, point):
+        item = self.itemAt(point)
+        row = self.count() if item is None else self.row(item) + (
+            point.y() > self.visualItemRect(item).center().y())
+        self.set_drop_row(row)
+
     def dragLeaveEvent(self, event):
-        self.drop_row = None
-        self.viewport().update()
+        self.edge_scroll.stop()
+        self.set_drop_row(None)
         super().dragLeaveEvent(event)
+
+    def marker_y(self, row):
+        if row < self.count():
+            return self.visualItemRect(self.item(row)).top()
+        return self.visualItemRect(self.item(row - 1)).bottom() if row else 1
+
+    def set_drop_row(self, row):
+        if row == self.drop_row:
+            return
+        previous, self.drop_row = self.drop_row, row
+        for marker in (previous, row):
+            if marker is not None:
+                self.viewport().update(0, self.marker_y(marker) - 2, self.viewport().width(), 5)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         if self.drop_row is not None:
-            before = self.item(self.drop_row)
-            previous = self.item(self.drop_row - 1) if self.drop_row else None
-            y = (self.visualItemRect(before).top() if before else
-                 self.visualItemRect(previous).bottom() if previous else 1)
+            y = self.marker_y(self.drop_row)
             painter = QPainter(self.viewport())
             painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Highlight), 2))
             painter.drawLine(1, y, self.viewport().width() - 2, y)
@@ -1923,8 +1969,8 @@ class QueueList(QListWidget):
     def dropEvent(self, event):
         action = self.drop_action(event)
         row = self.count() if self.drop_row is None else self.drop_row
-        self.drop_row = None
-        self.viewport().update()
+        self.edge_scroll.stop()
+        self.set_drop_row(None)
         if action == Qt.DropAction.MoveAction:
             event.setDropAction(action)
             event.accept()
@@ -1985,6 +2031,17 @@ class TrackModel(QAbstractTableModel):
         horizontal = (Qt.AlignmentFlag.AlignHCenter if column == 0 else
                       Qt.AlignmentFlag.AlignRight if column == 4 else Qt.AlignmentFlag.AlignLeft)
         return int(horizontal | Qt.AlignmentFlag.AlignVCenter)
+
+    def move_station(self, tracks, source, target, track):
+        # The station reader and activation handler share this list.
+        root = QModelIndex()
+        self.beginMoveRows(root, source, source, root, target + int(source < target))
+        tracks.pop(source)
+        tracks.insert(target, track)
+        for page in tuple(self.pages):
+            if min(source, target) // PAGE <= page <= max(source, target) // PAGE:
+                del self.pages[page]
+        self.endMoveRows()
 
     def track_at(self, row):
         if not 0 <= row < self.total:
@@ -2168,6 +2225,16 @@ class TrackTable(QTableView):
                             + self.verticalHeader().defaultSectionSize() * self.model().rowCount())
 
     reorder_station = None
+    edge_scroll = None
+
+    def drag_target(self, point):
+        self.hover_at(point)
+
+    def dragLeaveEvent(self, event):
+        if self.edge_scroll:
+            self.edge_scroll.stop()
+        super().dragLeaveEvent(event)
+
 
     def keyPressEvent(self, event):
         if (self.reorder_station and event.modifiers() == Qt.KeyboardModifier.AltModifier
@@ -2184,15 +2251,19 @@ class TrackTable(QTableView):
 
     def dragMoveEvent(self, event):
         if self.reorder_station and event.source() is self and event.mimeData().hasFormat("application/x-stoctave-station-row"):
-            self.hover_at(event.position().toPoint())
+            point = event.position().toPoint()
+            self.hover_at(point)
+            self.edge_scroll.follow(point)
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
 
     def dropEvent(self, event):
         if self.reorder_station and event.source() is self and event.mimeData().hasFormat("application/x-stoctave-station-row"):
+            self.edge_scroll.stop()
             target = self.rowAt(int(event.position().y()))
-            if target >= 0:
+            source = self.model().track_at(self.station_row)
+            if target >= 0 and source and source.id == self.station_id:
                 event.acceptProposedAction()
                 self.reorder_station(self.station_row, target-self.station_row)
             return
@@ -2201,7 +2272,10 @@ class TrackTable(QTableView):
     def startDrag(self, supported_actions):
         rows = sorted(index.row() for index in self.selectionModel().selectedRows())
         if self.reorder_station and len(rows) == 1:
+            if self.edge_scroll is None:
+                self.edge_scroll = EdgeScroll(self)
             self.station_row = rows[0]
+            self.station_id = self.model().track_at(self.station_row).id
             data = QMimeData()
             data.setData("application/x-stoctave-station-row", str(rows[0]).encode())
             drag = QDrag(self)
