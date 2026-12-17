@@ -999,13 +999,17 @@ class Catalog:
             GROUP BY album,credit{group} ORDER BY {order}{group} LIMIT ? OFFSET ?
         """, (*params, artist, artist, artist, limit, offset))
 
-    def groups(self, field, limit=PAGE, offset=0, *, with_art=False):
+    def groups(self, field, limit=PAGE, offset=0, *, with_art=False, search="", sort="title"):
+        order = ("total DESC, " if sort == "count" else "") + "name COLLATE NOCASE, name"
+        match = " AND instr(lower(name),lower(?))" if search else ""
+        params = (search, limit, offset) if search else (limit, offset)
         if field == "folder":
             # Strip the basename without imposing a filesystem query per indexed track.
             with closing(self.connect()) as db:
                 db.create_function("dirname", 1, os.path.dirname, deterministic=True)
-                return db.execute("""SELECT dirname(path), count(*) FROM tracks WHERE missing=0 AND server_id=''
-                    GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+                return db.execute(f"""SELECT dirname(path) AS name, count(*) AS total FROM tracks
+                    WHERE missing=0 AND server_id=''{match}
+                    GROUP BY 1 ORDER BY {order} LIMIT ? OFFSET ?""", params).fetchall()
         if field not in ("artist", "genre"):
             return []
         # Most tracks have a single credit. Emit that credit directly and
@@ -1018,10 +1022,10 @@ class Catalog:
                                FROM tracks WHERE id=grouped.art_id),'')""" if with_art else ""
         artwork = ", max(cover_id) AS art_id" if with_art else ""
         groups = f"""SELECT name, count(DISTINCT id) AS total{artwork} FROM tokens
-                     WHERE name IS NOT NULL
-                     GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?"""
+                     WHERE name IS NOT NULL{match}
+                     GROUP BY name ORDER BY {order} LIMIT ? OFFSET ?"""
         if with_art:
-            groups = f"SELECT name, total{cover} FROM ({groups}) AS grouped ORDER BY name COLLATE NOCASE"
+            groups = f"SELECT name, total{cover} FROM ({groups}) AS grouped ORDER BY {order}"
         return self.query(f"""WITH RECURSIVE tokens(id, name, rest{column}) AS (
                 SELECT id,
                        CASE WHEN pos=0 THEN {field} ELSE nullif(substr({field},1,pos-1),'') END,
@@ -1031,7 +1035,7 @@ class Catalog:
                 UNION ALL
                 SELECT id, nullif(substr(rest,1,instr(rest,' · ')-1),''), substr(rest,instr(rest,' · ')+3){column}
                 FROM tokens WHERE rest<>''
-            ) {groups}""", (limit, offset))
+            ) {groups}""", params)
 
     def playlist_items(self, key):
         return self.query(f"""SELECT p.id,coalesce(p.track,-p.station),coalesce(t.title,r.name),

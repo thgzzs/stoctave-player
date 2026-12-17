@@ -43,6 +43,11 @@ class HeaderTests(unittest.TestCase):
             self.app.processEvents()
         title, = [b for b in w.page.findChildren(QLabel, "heading") if b.isVisible()]
         buttons = [b for b in w.page.findChildren(QPushButton, "tab") if b.isVisible()]
+        if w.rail.isVisible():
+            self.assertFalse(buttons)
+            buttons = [next(b for b in w.rail.findChildren(QPushButton, "nav")
+                            if b.isVisible() and b.accessibleName() == w.text(key))
+                       for key in w.library_header.pages]
         self.assertEqual(len(buttons), 4)
         point = title.mapTo(w, QPoint())
         baseline = point.y() + (title.height() - title.fontMetrics().height()) // 2 + title.fontMetrics().ascent()
@@ -94,6 +99,11 @@ class HeaderTests(unittest.TestCase):
             for size in ((640, 780), (1024, 768), (1920, 900)):
                 w.resize(*size)
                 self.cycle(w)
+                if w.rail.isVisible():
+                    w.toggle_sidebar()
+                    if w.rail.isVisible():
+                        w.toggle_sidebar()
+                    self.cycle(w)
                 _, controls = self.bounds(w)
                 controls[0].setFocus(Qt.FocusReason.TabFocusReason)
                 for old, new in zip(controls, controls[1:]):

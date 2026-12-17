@@ -19,6 +19,10 @@ from .library import PAGE, clock
 RADIUS_XS, RADIUS_SM, RADIUS_MD, RADIUS_LG = 4, 8, 10, 12
 RADIUS_XL, RADIUS_PANEL, RADIUS_TRANSPORT = 16, 18, 20
 RADIUS_FULL = None
+SPACE = 4
+ICON_EDGE = 18
+MIN_TARGET = 28
+PLAY_EDGE = 50
 
 
 def full_radius(width, height):
@@ -822,7 +826,7 @@ def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
         widget.setObjectName(style)
     if picture:
         widget.setIcon(icon(picture, color))
-        widget.setIconSize(QSize(17 if style == "nav" else 18, 17 if style == "nav" else 18))
+        widget.setIconSize(QSize(ICON_EDGE, ICON_EDGE))
     if style in ("icon", "round"):
         widget.setFixedSize(size, size)
         fit_pill(widget)
@@ -1412,7 +1416,7 @@ class AlbumGrid(QWidget):
         self.columns = 0
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(6)
+        self.grid.setSpacing(2 * SPACE)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.reflow(0)
 

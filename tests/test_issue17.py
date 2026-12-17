@@ -430,6 +430,35 @@ class PlayerChecks(unittest.TestCase):
         self.assertEqual((result[0], len(result[1]), progress.call_count), (1, 1, 2))
         self.assertEqual(jobs[0][1].read_bytes(), b"existing")
 
+    def test_scaled_settings_controls_desktop(self):
+        from PySide6.QtCore import QPoint, QRect, Qt
+        from stoctave.browse import home_sections
+        self.db.configure("preferences", dict(language="pt-BR", reduce_motion=True, offline=True,
+                                             home_order=["Radio", "Radio"], inspector=True))
+        w = self.window()
+        self.addCleanup(w.close)
+        self.assertEqual(home_sections(w.settings)[:2], ["Radio", "Continue listening"])
+        for width, height in ((480, 540), (720, 540), (900, 420), (1440, 860), (1920, 920)):
+            w.resize(width, height)
+            self.app.processEvents()
+            self.assertEqual(w.icon_rail, width == 720)
+            self.assertEqual(w.rail.isVisible(), width >= 600)
+            for view in ("Songs", "Albums", "Favorites"):
+                w.navigate(view)
+                self.app.processEvents()
+                header = w.library_header
+                self.assertEqual(header.tabs.isVisible(), width < 600)
+                for item in (header.options, w.search, w.play_button, w.seekbar):
+                    self.assertTrue(item.isVisible())
+                    self.assertTrue(w.rect().contains(QRect(item.mapTo(w, QPoint()), item.size())))
+                self.assertTrue(header.options.accessibleName())
+                self.assertTrue(header.options.focusPolicy() & Qt.FocusPolicy.TabFocus)
+        w.toggle_sidebar()
+        self.assertTrue(w.library_header.tabs.isVisible())
+        w.settings["views"] = {"Albums": {"sort": "popular", "edge": 180}}
+        w.save_state()
+        self.assertEqual(self.db.setting("preferences")["views"], w.settings["views"])
+
     def test_scaled_settings_controls_and_title(self):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QWidget

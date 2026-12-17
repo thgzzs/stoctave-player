@@ -5,6 +5,19 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Customize Home": "Personalizar início",
+    "Home sections": "Seções do início",
+    "View options": "Opções de exibição",
+    "Layout": "Layout",
+    "Artwork size": "Tamanho das capas",
+    "Small": "Pequeno",
+    "Medium": "Médio",
+    "Large": "Grande",
+    "Table": "Tabela",
+    "Track count": "Número de faixas",
+    "Filter": "Filtrar",
+    "Artist banners": "Banners de artistas",
+    "Browse your local collection": "Explore sua coleção local",
     "Tools": "Ferramentas",
     "Convert audio…": "Converter áudio…",
     "Convert audio": "Converter áudio",
@@ -513,6 +526,19 @@ def translate(language, text):
 
 
 QT_PORTUGUESE = {
+    "Customize Home": "Personalizar início",
+    "Home sections": "Seções do início",
+    "View options": "Opções de exibição",
+    "Layout": "Layout",
+    "Artwork size": "Tamanho das capas",
+    "Small": "Pequeno",
+    "Medium": "Médio",
+    "Large": "Grande",
+    "Table": "Tabela",
+    "Track count": "Número de faixas",
+    "Filter": "Filtrar",
+    "Artist banners": "Banners de artistas",
+    "Browse your local collection": "Explore sua coleção local",
     "About": "Sobre",
     "Quit Stoctave": "Sair do Stoctave",
     "Stoctave is still in the tray. Choose Quit Stoctave to close it.":

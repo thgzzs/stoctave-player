@@ -57,7 +57,7 @@ def run(directory, music, output):
                                           controls=[bounds(w) for w in (win.search, win.play_button, win.seekbar)])
             win.navigate("Home")
             QTest.qWait(40)
-            tab = next(b for b in win.page.findChildren(QPushButton, "tab") if b.isVisible())
+            tab = next((b for b in win.page.findChildren(QPushButton, "tab") if b.isVisible()), win.library_header.options)
             tab.setFocus(Qt.FocusReason.TabFocusReason)
             QTest.mouseMove(tab, tab.rect().center())
             capture("focus-hover")
