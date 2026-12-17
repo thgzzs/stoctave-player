@@ -8,12 +8,13 @@ from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
                                QListWidget, QListWidgetItem, QWidget)
 
+from . import connectivity
 from .library import MusicServer
 from .lookup import InlineLookup, fetch
 from .navidrome import BROWSE_VIEWS, SERVER_PAGE, Subsonic, UnsupportedBrowse, remote_text, server_url
 from .online import LookupError
 from .server_credentials import password_for
-from .ui import CheckBox, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
+from .ui import CheckBox, ActionGrid, SearchEdit, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 def sign_in(host, profile=None):
@@ -134,6 +135,8 @@ class ServerBrowser(QDialog):
         source.setWordWrap(True)
         source.setToolTip(client.profile.url)
         layout.addWidget(source)
+        discovery_page = embedded and (discovery or search_only)
+        source.setHidden(discovery_page)
         tabs = []
         self.tabs = {}
         self.album_views = None
@@ -153,11 +156,14 @@ class ServerBrowser(QDialog):
             layout.addWidget(ActionGrid(tabs, columns=4, compact=True))
         self.search_row = QWidget()
         query_tools = stack(self.search_row, horizontal=True, spacing=6)
-        self.query = QLineEdit()
-        self.query.setPlaceholderText(host.text("Search Audius" if discovery else "Search songs on this server"))
+        self.query = SearchEdit()
+        self.query.setPlaceholderText(host.text("Title or artist"))
+        self.query.setAccessibleName(host.text("Search this source"))
+        self.query.setClearButtonEnabled(True)
+        self.query.textChanged.connect(self.clear_search)
         self.query.setMaxLength(250)
         self.query.returnPressed.connect(self.submit_search)
-        self.search_button = button(host.text("Search Audius" if discovery else "Search"), self.submit_search, style="primary")
+        self.search_button = button(host.text("Search"), self.submit_search, style="primary")
         self.search_button.setAutoDefault(False)
         query_tools.addWidget(self.query, 1)
         query_tools.addWidget(self.search_button)
@@ -166,7 +172,8 @@ class ServerBrowser(QDialog):
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setWordWrap(True)
         layout.addWidget(self.heading)
-        body = QWidget()
+        self.heading.setHidden(discovery_page)
+        self.results_widget = body = QWidget()
         self.results = stack(body, spacing=5)
         layout.addWidget(body, 1)
         self.status = label("", "muted")
@@ -180,7 +187,7 @@ class ServerBrowser(QDialog):
         if not (discovery or search_only):
             footer.append(self.back)
         footer.extend((self.previous, self.forward))
-        retry = button(host.text("Retry"), self.refresh, style="flat")
+        self.retry = retry = button(host.text("Retry"), self.refresh, style="flat")
         close = button(host.text("Close"), self.accept, style="flat")
         for control in (self.back, self.previous, self.forward, retry, close, *self.tabs.values()):
             control.setAutoDefault(False)
@@ -191,7 +198,18 @@ class ServerBrowser(QDialog):
             footer.append(self.cancel_search)
         else:
             footer.append(close)
-        layout.addWidget(ActionGrid(footer, columns=len(footer), compact=True))
+        self.footer = ActionGrid(footer, columns=len(footer), compact=True)
+        layout.addWidget(self.footer)
+        retry.hide()
+        self.previous.hide()
+        self.forward.hide()
+        self.suggestions = None
+        if discovery_page:
+            self.footer.hide()
+            self.results_widget.hide()
+            from .suggestions import Suggestions
+            self.suggestions = Suggestions(self)
+            layout.addWidget(self.suggestions)
         self.history = []
         self.loading = False
         self.page = (("Album", {"id": album_id}, "", 0) if album_id
@@ -206,11 +224,19 @@ class ServerBrowser(QDialog):
     def notify(self, message):
         self.status.setText(self.text(message))
 
+    def clear_search(self, text):
+        if not text and self.suggestions and self.page[2]:
+            self.cancel_request()
+            self.page = "Search", {}, "", 0
+            self.refresh()
+
     def submit_search(self):
         if self.inline and self.loading:
             self.cancel_request()
         phrase = self.query.text().strip()
         if phrase:
+            if self.suggestions:
+                self.suggestions.remember(phrase)
             self.change_page("Search", search=phrase)
         else:
             self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
@@ -251,6 +277,8 @@ class ServerBrowser(QDialog):
         if self.inline:
             self.inline.cancel()
             self.cancel_search.hide()
+        if self.loading:
+            self.show_suggestions()
         self.loading = False
         self.notify("")
 
@@ -272,13 +300,29 @@ class ServerBrowser(QDialog):
         self.search_row.setVisible(page == "Search")
         self.heading.setText(search if self.discovery and search else remote_text(item, "name") or self.text(page))
         self.back.setEnabled(bool(self.history))
+        self.retry.hide()
+        self.previous.setVisible(offset > 0)
+        self.forward.hide()
         self.previous.setEnabled(offset > 0)
+        if self.suggestions:
+            self.suggestions.hide()
+        if search:
+            self.query.setText(search)
         self.forward.setEnabled(False)
         if page == "Search" and not search:
             self.query.setFocus()
+            if self.suggestions:
+                self.show_suggestions()
+                if connectivity.offline.is_set():
+                    self.notify(connectivity.OFFLINE)
+                return
             self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
                         else "Enter a title, artist or album to search.")
             return
+        if self.inline and connectivity.offline.is_set():
+            self.show_results(None, connectivity.OFFLINE)
+            return
+        self.footer.show()
         self.loading = True
         provider = "Audius" if self.discovery else "Music server"
 
@@ -295,12 +339,21 @@ class ServerBrowser(QDialog):
         else:
             self.show_results(fetch(self, provider, request))
 
+    def show_suggestions(self):
+        if self.suggestions:
+            self.results_widget.hide()
+            self.footer.setVisible(not self.retry.isHidden() or not self.previous.isHidden() or not self.forward.isHidden())
+            self.suggestions.show()
+            self.suggestions.refresh()
+
     def show_results(self, items, error=""):
         self.loading = False
         if self.inline:
             self.cancel_search.hide()
             self.notify(error)
         if items is None:
+            self.retry.setVisible(connectivity.retryable(error))
+            self.show_suggestions()
             return
         page, item, _, _ = self.page
         if items is False:
@@ -310,10 +363,15 @@ class ServerBrowser(QDialog):
                         self.album_views.model().item(index).setEnabled(False)
             self.notify("This view is unavailable on this music server. Choose another view or sign in again to retry.")
             return
+        self.results_widget.show()
+        if self.suggestions:
+            self.footer.setVisible(self.page[3] > 0 or len(items) > SERVER_PAGE)
+        self.forward.setVisible(len(items) > SERVER_PAGE)
         self.forward.setEnabled(len(items) > SERVER_PAGE)
         hidden_matches = any(item is None for item in items[:SERVER_PAGE])
         items = [item for item in items[:SERVER_PAGE] if item is not None]
         if not items:
+            self.show_suggestions()
             if self.discovery:
                 self.notify("These Audius matches are unavailable for public playback." if hidden_matches
                             else "No tracks matched on Audius. Try a different title or artist.")
@@ -383,6 +441,8 @@ class ServerBrowser(QDialog):
             self.host.track_menu(listing, model, anchor=menu_anchor(control))
 
     def refresh_local(self):
+        if self.suggestions and not self.suggestions.isHidden():
+            self.suggestions.refresh()
         if self.model:
             lookup = self.host.db.track_map(self.track_keys)
             self.tracks = [lookup[key] for key in self.track_keys]

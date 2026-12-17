@@ -104,3 +104,10 @@ def diagnostics(host, parent):
     layout.addWidget(ActionGrid([probe, button(host.text("Close"), dialog.accept, style="flat")]))
     dialog.exec()
     dialog.deleteLater()
+
+
+def retryable(message):
+    """Only offer another attempt for temporary transport or service failures."""
+    return not offline.is_set() and any(hint in message.lower() for hint in (
+        "busy", "try again", "temporary", "temporarily", "timed out", "timeout",
+        "could not reach", "connection", "unreachable", "http 5", "http 429"))

@@ -1,8 +1,8 @@
 """Local browsing preferences. Filter text lives only for this session."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout,
-                               QLineEdit, QListWidget, QListWidgetItem)
-from .ui import ChoiceBox, CheckBox, button, stack
+                               QListWidget, QListWidgetItem)
+from .ui import CheckItemDelegate, ChoiceBox, CheckBox, SearchEdit, button, stack
 
 SHELVES = ("Continue listening", "Pinned", "Recently played tracks", "Recently added albums", "Radio")
 COLLECTIONS = ("Albums", "Artists", "Songs", "Favorites", "Genres", "Folders")
@@ -19,6 +19,7 @@ def customize(host):
     dialog.setWindowTitle(t("Customize Home"))
     layout = stack(dialog, margins=16, spacing=12)
     listing = QListWidget()
+    listing.setItemDelegate(CheckItemDelegate(listing))
     listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
     listing.setAccessibleName(t("Home sections"))
     layout.addWidget(listing)
@@ -66,7 +67,7 @@ def options(host):
     dialog.setWindowTitle(t(view) + " · " + t("View options"))
     form = QFormLayout(dialog)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-    query = QLineEdit(host.filters.get(view, ""))
+    query = SearchEdit(host.filters.get(view, ""))
     query.setClearButtonEnabled(True)
     query.setMaxLength(160)
     query.setAccessibleName(t("Filter"))
@@ -121,6 +122,7 @@ def options(host):
         host.settings["views"] = preferences
         host.group_page = 0
         host.snapshots.pop(host.selection, None)
+        host.list_positions.pop(host.selection, None)
         host.save_state()
         host.render()
         host.page_transition.show(host.motion_enabled())

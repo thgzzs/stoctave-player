@@ -7,6 +7,7 @@ import sqlite3
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QFormLayout, QFrame, QLineEdit, QScrollArea, QWidget
 
+from . import connectivity
 from .audius import Audius, PROFILE
 from .lookup import InlineLookup
 from .navidrome import BITRATES, bitrate_for
@@ -14,7 +15,7 @@ from .online import online_client
 from .radio import ask_station, catalog_station, radio_bookmarks, stream_candidates
 from .server_browser import ServerBrowser, server_session, sign_in
 from .responsive import PageBody, PageStack
-from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
+from .ui import ActionGrid, SearchEdit, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 class ExplorePage(QScrollArea):
@@ -150,7 +151,7 @@ class RadioPage(QWidget):
         self.keys = None  # None displays the stations saved in this profile.
         self.tracks = []
         self.layout = stack(self, spacing=8)
-        self.search = QLineEdit()
+        self.search = SearchEdit()
         self.search.setPlaceholderText(host.text("Search station name"))
         self.search.setAccessibleName(host.text("Station name"))
         self.search.setMaxLength(100)
@@ -191,6 +192,9 @@ class RadioPage(QWidget):
         self.cancel = button(host.text("Cancel"), self.cancel_search, style="flat")
         self.cancel.hide()
         self.layout.addWidget(self.cancel)
+        self.retry = button(host.text("Retry"), self.retry_search, style="flat")
+        self.retry.hide()
+        self.layout.addWidget(self.retry)
         self.more_control = self.tools((
             ("Play", lambda: self.selected(lambda tracks: host.play_track(tracks[0].id))),
             ("Check connection", lambda: self.selected(lambda tracks: self.check_station(tracks[0]))),
@@ -206,11 +210,22 @@ class RadioPage(QWidget):
         self.layout.addWidget(ActionGrid(controls, columns=len(controls)))
         return controls
 
+    def retry_search(self):
+        self.search.setText(self.last_query["name"])
+        for name, entry in self.filters.items():
+            entry.setText(self.last_query[name])
+        self.search_stations()
+
     def search_stations(self):
+        self.cancel_search()
         criteria = {name: entry.text().strip() for name, entry in self.filters.items()}
         criteria["name"] = self.search.text().strip()
         if not any(criteria.values()):
             self.status.setText(self.host.text("Enter a station name or filter."))
+            return
+        self.last_query = criteria
+        if connectivity.offline.is_set():
+            self.status.setText(self.host.text(connectivity.OFFLINE))
             return
         self.status.setText(self.host.text("Finding radio stations…"))
         self.cancel.show()
@@ -218,6 +233,7 @@ class RadioPage(QWidget):
         def finished(results, error):
             self.cancel.hide()
             if results is None:
+                self.retry.setVisible(connectivity.retryable(error))
                 self.status.setText(self.host.text(error))
                 return
             if self.keys is None and self.listing and self.listing.currentIndex().isValid():
@@ -243,6 +259,7 @@ class RadioPage(QWidget):
         self.lookup.start(lambda _stop: stream_candidates(track.path, probe_only=True), finished)
 
     def cancel_search(self):
+        self.retry.hide()
         self.lookup.cancel()
         self.cancel.hide()
         self.status.clear()

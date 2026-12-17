@@ -290,6 +290,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.14.0", "Customize Home, save collection views and explore local music offline. "
+            "New detail controls, full-screen lyrics and compact navigation."),
     Release("0.13.1", "Smoother reordering for saved stations, the queue and playlists. "
             "Conversion previews now check files in the background."),
     Release("0.13.0", "Edit and reorder stations, look up streamed songs and watch waveforms fill during playback. "

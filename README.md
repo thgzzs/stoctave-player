@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.13.1 release notes](docs/release-0.13.1.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.14.0 release notes](docs/release-0.14.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.13.1_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.14.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -43,6 +43,14 @@ sudo apt install python3-venv python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins
 Use the system Python when creating the environment so it can see the distribution’s PyGObject bindings. Use `--data-dir /path/to/data` to run with an isolated library. Audio files and music folders passed on the command line are indexed locally. Files passed directly also start playback.
 
 ## Use Stoctave
+
+### Home and Library
+
+- Use the button beside **Home** to change the order or visibility of listening shelves. Select **Reset** to restore the default order. Pause playback to bring back the resume card.
+- Open **View options** beside a collection title to filter it or change how it looks. Sorting and appearance persist. Filter text lasts until you close the app. Use the sidebar toggle to expand the icon rail or reach playlists on a small screen.
+- **Discover → Search** starts with local picks. A provider receives a query only when you submit it. Select a recent search to refill the field. Clear the query to return to local suggestions.
+- Use the heart on an artist, album or playlist to add the whole collection to Favorites. Use **More actions** for artist photos, discography sorting, album lookup or playlist editing. The pin adds a Home shortcut.
+- Open a song to expand **Credits** and **File details**. Use **Immersive lyrics** for full-screen reading and Esc to return.
 
 ### Library and playlists
 
@@ -103,6 +111,8 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 FFmpeg generates the integration test music and is optional at runtime. See [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [development notes](docs/unreleased.md), and [remaining checks](docs/limitations.md).
 
 ## Screenshots
+
+[Desktop, compact and portrait before and after](docs/verification-0.14.0.md) · [Compact artist navigation](docs/stoctave-rail.webp)
 
 | Portrait Focus | Wide Focus |
 | --- | --- |
