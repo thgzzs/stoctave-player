@@ -1411,6 +1411,11 @@ class AlbumGrid(QWidget):
         super().__init__()
         self.tiles = tiles
         self.grid_limit = 272
+        # A child's new minimum height can resize its parent synchronously.
+        # Apply only the latest viewport width, outside the resize stack.
+        self.layout_timer = QTimer(self)
+        self.layout_timer.setSingleShot(True)
+        self.layout_timer.timeout.connect(lambda: self.reflow(self.width()))
         self.preferred = preferred
         self.edge = None
         self.columns = 0
@@ -1447,7 +1452,7 @@ class AlbumGrid(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.reflow(event.size().width())
+        self.layout_timer.start(0)
 
 
 class TransportSlider(QSlider):

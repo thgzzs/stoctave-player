@@ -905,6 +905,9 @@ class Window(QMainWindow):
             self.play_track(track.id)
 
     def album_cards(self, layout, albums):
+        # Reserve the gutter before sizing artwork. Otherwise a row near the
+        # bottom can alternately create and remove a scrollbar on Windows.
+        self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         tiles = []
         for name, artist, artwork, count, release in albums:
             credit = artist or self.text("Unknown artist")
@@ -963,6 +966,7 @@ class Window(QMainWindow):
 
     def artists_page(self):
         layout = self.scroll_body()
+        self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         grid = self.settings.get("artist_grid", True)
         self.heading(layout, "Artists", subtitle=self.filters.get("Artists") or "Browse your local collection",
                      control=self.control("View options", "more", self.view_options))
