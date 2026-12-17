@@ -15,6 +15,8 @@ def suggestions(db, stop):
     random = db.query("""SELECT min(id),album,coalesce(nullif(album_artist,''),artist) AS credit
         FROM tracks WHERE server_id='' AND missing=0 AND album<>''
         GROUP BY album,credit ORDER BY random() LIMIT 1""")
+    if stop.is_set():
+        return
     genres = [name for name, _ in db.groups("genre", limit=4, sort="count") if name]
     return random, genres, shelves
 
@@ -29,9 +31,11 @@ class Suggestions(QWidget):
         self.recent = []
 
     def refresh(self):
-        if not self.lookup.pending:
+        if not self.host.closing and not self.lookup.pending:
             db = self.host.db
-            self.lookup.start(lambda stop: suggestions(db, stop), self.populate)
+            workers = self.host.discovery_workers
+            workers[:] = [pair for pair in workers if pair[0].is_alive()]
+            workers.append(self.lookup.start(lambda stop: suggestions(db, stop), self.populate))
 
     def remember(self, phrase):
         self.recent = [phrase] + [q for q in self.recent if q != phrase][:3]

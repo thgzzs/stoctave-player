@@ -85,7 +85,9 @@ class InlineLookup(QObject):
                 results.put((None, str(error)))
 
         self.timer.start()
-        Thread(target=work, name="Stoctave Explore lookup", daemon=True).start()
+        worker = Thread(target=work, name="Stoctave Explore lookup", daemon=True)
+        worker.start()
+        return worker, canceled
 
     def cancel(self, *_):
         if self.pending:

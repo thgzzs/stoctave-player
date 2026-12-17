@@ -20,6 +20,10 @@ PORTUGUESE = {
     "The physical device format may differ.": "O formato do dispositivo físico pode ser diferente.",
     "Search local library": "Buscar na biblioteca",
     "Title or artist": "Título ou artista",
+    "The music server is temporarily unavailable. Try again later.":
+        "Servidor de música temporariamente indisponível. Tente mais tarde.",
+    "The music server did not respond in time.": "O servidor de música não respondeu a tempo.",
+    "Online lookup timed out.": "O tempo da consulta online esgotou.",
     "Search this source": "Buscar nesta fonte",
     "Recent searches": "Buscas recentes",
     "Random album": "Álbum aleatório",

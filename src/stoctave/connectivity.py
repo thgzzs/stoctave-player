@@ -109,5 +109,5 @@ def diagnostics(host, parent):
 def retryable(message):
     """Only offer another attempt for temporary transport or service failures."""
     return not offline.is_set() and any(hint in message.lower() for hint in (
-        "busy", "try again", "temporary", "temporarily", "timed out", "timeout",
+        "busy", "try again", "temporary", "temporarily", "timed out", "timeout", "did not respond in time",
         "could not reach", "connection", "unreachable", "http 5", "http 429"))

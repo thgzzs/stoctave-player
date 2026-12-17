@@ -205,6 +205,7 @@ class Window(QMainWindow):
         self.equalizer_popup = None
         self.settings_tab = 0
         self.close_waiters = set()
+        self.discovery_workers = []
         self.tray_tip_sent = False
         self.notice = ""
         self.lyrics = []
@@ -4948,6 +4949,17 @@ class Window(QMainWindow):
             self.listenbrainz.stop()
         self.pending_imports.clear()
         self.scan_callbacks.clear()
+        # A canceled local search may still be between SQLite reads. Let it
+        # release the profile even if its provider page has already gone away.
+        for worker, stop in self.discovery_workers:
+            stop.set()
+        for worker, _ in self.discovery_workers:
+            worker.join(.025)
+            if worker.is_alive():
+                QTimer.singleShot(40, self, self.close)
+                event.ignore()
+                return
+        self.discovery_workers.clear()
         waiting = False
         for worker in (self.waveforms.stop(), self.maintenance, self.scan_thread):
             if worker and worker.isRunning():

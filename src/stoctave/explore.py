@@ -249,6 +249,7 @@ class RadioPage(QWidget):
         self.lookup.start(request, finished)
 
     def check_station(self, track):
+        self.cancel_search()
         self.status.setText(self.host.text("Checking the station address…"))
         self.cancel.show()
 

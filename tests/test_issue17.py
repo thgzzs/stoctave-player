@@ -430,6 +430,31 @@ class PlayerChecks(unittest.TestCase):
         self.assertEqual((result[0], len(result[1]), progress.call_count), (1, 1, 2))
         self.assertEqual(jobs[0][1].read_bytes(), b"existing")
 
+    def test_quit_stops_local_discovery_before_releasing_profile(self):
+        from time import sleep
+        started, stopped = Event(), Event()
+
+        def pending(db, stop):
+            started.set()
+            if stop.wait(3):
+                db.local_counts()
+                stopped.set()
+
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        with patch("stoctave.suggestions.suggestions", pending):
+            w.navigate("Explore")
+            self.assertTrue(started.wait(2))
+            w.navigate("Home")
+            w.quit_player()
+            for _ in range(100):
+                if w.closed:
+                    break
+                self.app.processEvents()
+                sleep(.01)
+            self.assertTrue(w.closed)
+            self.assertTrue(stopped.is_set())
+
     def test_discovery_offline_outage_retry_and_empty_result(self):
         from PySide6.QtWidgets import QPushButton
         self.locals()
@@ -470,6 +495,25 @@ class PlayerChecks(unittest.TestCase):
         self.assertTrue(page.suggestions.isVisible())
         page.show_results(None, "Invalid credentials")
         self.assertFalse(page.retry.isVisible())
+
+    def test_station_retry_restores_filters_and_clears_on_success(self):
+        from stoctave.explore import RadioPage
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        page = RadioPage(w)
+        page.search.setText("Radio")
+        page.filters["tag"].setText("Jazz")
+        with patch.object(page.lookup, "start") as start:
+            page.search_stations()
+            start.call_args.args[1](None, "Online lookup timed out.")
+            self.assertFalse(page.retry.isHidden())
+            page.search.setText("Other")
+            page.filters["tag"].clear()
+            page.retry.click()
+            self.assertEqual(page.search.text(), "Radio")
+            self.assertEqual(page.filters["tag"].text(), "Jazz")
+            start.call_args.args[1]([], "")
+            self.assertTrue(page.retry.isHidden())
 
     def test_collection_actions_tags_and_home_resume(self):
         from PySide6.QtWidgets import QPushButton, QLabel

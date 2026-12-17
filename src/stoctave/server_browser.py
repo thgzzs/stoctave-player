@@ -223,6 +223,9 @@ class ServerBrowser(QDialog):
 
     def notify(self, message):
         self.status.setText(self.text(message))
+        # Modal fetch reports the error here and returns None on cancellation too.
+        if not self.inline and self.loading:
+            self.retry.setVisible(connectivity.retryable(message))
 
     def clear_search(self, text):
         if not text and self.suggestions and self.page[2]:
@@ -352,7 +355,8 @@ class ServerBrowser(QDialog):
             self.cancel_search.hide()
             self.notify(error)
         if items is None:
-            self.retry.setVisible(connectivity.retryable(error))
+            if self.inline:
+                self.retry.setVisible(connectivity.retryable(error))
             self.show_suggestions()
             return
         page, item, _, _ = self.page
