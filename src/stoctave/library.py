@@ -230,6 +230,9 @@ def track_values(file, discover, artwork_dir):
         title=first("title", file.stem), artist=joined("artist"), album=first("album"),
         album_artist=first("albumartist", tag("album-artist")), genre=joined("genre"),
         year=first("date")[:4],
+        release_type=next((str(metadata[key][0]).lower().strip() for key in
+                           ("releasetype", "musicbrainz_albumtype", "musicbrainz album type")
+                           if metadata.get(key)), ""),
         disc=number(first("discnumber"), tags.get_uint("album-disc-number")[1] if tags else 0),
         number=number(first("tracknumber"), tags.get_uint("track-number")[1] if tags else 0),
         duration=duration // 1_000_000 if 0 < duration < 2**63 else 0,
@@ -402,7 +405,8 @@ class Catalog:
             with db:
                 db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
                 for table, columns in {
-                    "tracks": {"rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)",
+                    "tracks": {"release_type": "TEXT NOT NULL DEFAULT ''",
+                               "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)",
                                "custom_artwork": "TEXT NOT NULL DEFAULT ''", "content_hash": "TEXT NOT NULL DEFAULT ''",
                                "file_key": "TEXT NOT NULL DEFAULT ''",
                                "source_path": "TEXT NOT NULL DEFAULT ''", "cue_path": "TEXT NOT NULL DEFAULT ''",
@@ -980,7 +984,7 @@ class Catalog:
             FROM tracks t LEFT JOIN online_details d ON d.track=t.id WHERE t.id=?""", (key,))
         return rows[0] if rows else None
 
-    def albums(self, limit=8, offset=0, search="", sort="added", artist=None, *, editions=False):
+    def albums(self, limit=8, offset=0, search="", sort="added", artist=None, *, editions=False, discography=False):
         order = {
             "added": "max(added) DESC, max(id) DESC",
             "title": "album COLLATE NOCASE, credit COLLATE NOCASE",
@@ -990,6 +994,8 @@ class Catalog:
         match = " AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0" if search else ""
         params = (search,) if search else ()
         release = ", coalesce(d.release_id,'') AS edition" if editions else ""
+        if discography:
+            release += ", min(release_type='single'), sum(plays), max(last_played)"
         join = "LEFT JOIN online_details d ON d.track=tracks.id" if editions else ""
         group = ",edition" if editions else ""
         return self.query(f"""
@@ -1428,6 +1434,7 @@ class Catalog:
             UNION SELECT custom_artwork FROM tracks WHERE custom_artwork<>''
             UNION SELECT artwork FROM server_covers
             UNION SELECT cover FROM playlists WHERE cover<>''""")}
+        referenced.update(self.setting("artist_photos", {}).values())
         saved = count = 0
         cutoff = time.time() - 86400
         for path in self.artwork.iterdir():

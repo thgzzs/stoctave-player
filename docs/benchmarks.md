@@ -1,5 +1,9 @@
 # Performance and audio verification
 
+## Stoctave 0.14.0
+
+[Release notes and installation](release-0.14.0.md) · [Desktop comparison and large collection measurements](verification-0.14.0.md)
+
 ## Stoctave 0.12.0
 
 [See the matched runs, search variability, session timings, layout matrix, clipping counts and delayed stream captures](verification-0.12.0.md).

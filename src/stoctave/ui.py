@@ -408,6 +408,10 @@ class GlassPanel(QFrame):
 
     def set_tint(self, color, animate=False):
         color = QColor(color)
+        base = self.colors["rail" if self.vertical else "panel"]
+        surface = blend(base, color, .12 if self.bright else .05)
+        if not color.isValid() or min(contrast(surface, self.colors[k]) for k in ("text", "dim", "accent")) < 4.5:
+            color = QColor("#734bdb" if _luminance(base) > .5 else "#bca5ff")
         if color == self.target_tint:
             return
         self.target_tint = color
@@ -458,6 +462,7 @@ LINES = {
     "queue": [[(4,5),(20,5)],[(4,10),(20,10)],[(4,15),(13,15)],[(15,15),(20,18),(15,21),(15,15)]],
     "lyrics": [[(5,4),(19,4),(19,17),(11,17),(7,21),(7,17),(5,17),(5,4)],[(8,8),(16,8)],[(8,12),(16,12)]],
     "plus": [[(12,5),(12,19)],[(5,12),(19,12)]],
+    "minus": [[(5,12),(19,12)]],
     "close": [[(6,6),(18,18)],[(18,6),(6,18)]],
     "minimize": [[(6,12),(18,12)]],
     "maximize": [[(6,6),(18,6),(18,18),(6,18),(6,6)]],
@@ -1221,6 +1226,13 @@ class Artwork:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(234, 242, 255, 130))
             p.drawEllipse(center, size * .03, size * .03)
+            if title:
+                font = p.font()
+                font.setBold(True)
+                font.setPixelSize(max(9, round(size * .33)))
+                p.setFont(font)
+                p.setPen(QColor("#221936" if _luminance(self.base) > .5 else "#faf8ff"))
+                p.drawText(bounds, Qt.AlignmentFlag.AlignCenter, "".join(w[0] for w in title.split()[:2]).upper())
         p.end()
         return pixmap
 
@@ -1991,6 +2003,15 @@ class QueueList(QListWidget):
             self.tracks_dropped.emit(data, row)
 
 
+# Qt asks for multiple roles per visible cell on every scroll. Resolve these once.
+_TextAlignmentRole = Qt.ItemDataRole.TextAlignmentRole
+_FontRole = Qt.ItemDataRole.FontRole
+_DisplayRole = Qt.ItemDataRole.DisplayRole
+_ForegroundRole = Qt.ItemDataRole.ForegroundRole
+_ToolTipRole = Qt.ItemDataRole.ToolTipRole
+_DecorationRole = Qt.ItemDataRole.DecorationRole
+
+
 class TrackModel(QAbstractTableModel):
     columns = ("#", "TITLE", "ARTIST", "ALBUM", "TIME")
 
@@ -2005,6 +2026,8 @@ class TrackModel(QAbstractTableModel):
         self.translate = translate
         self.album_view = album_view
         self.show_track_credit = show_track_credit
+        self.list_mode = False
+        self.inks = {role: QColor(colored[role]) for role in ("text", "dim", "accent")}
         self.cover_size = max(24, min(42, scaled_text(29, text_scale)))
         meta = role_font(TRACK_META, text_scale)
         self.fonts = (role_font(TERTIARY, text_scale, MONO_FAMILIES),
@@ -2036,6 +2059,7 @@ class TrackModel(QAbstractTableModel):
         return None
 
     @staticmethod
+    @lru_cache(maxsize=5)
     def alignment(column):
         horizontal = (Qt.AlignmentFlag.AlignHCenter if column == 0 else
                       Qt.AlignmentFlag.AlignRight if column == 4 else Qt.AlignmentFlag.AlignLeft)
@@ -2060,25 +2084,26 @@ class TrackModel(QAbstractTableModel):
             self.pages[page] = self.reader(page * PAGE, PAGE)
             if len(self.pages) > 6:
                 self.pages.popitem(last=False)
-        self.pages.move_to_end(page)
+        if len(self.pages) > 1:
+            self.pages.move_to_end(page)
         tracks = self.pages[page]
         return tracks[row % PAGE] if row % PAGE < len(tracks) else None
 
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+    def data(self, index, role=_DisplayRole):
         if not index.isValid():
             return None
         col = index.column()
-        if role == Qt.ItemDataRole.TextAlignmentRole:
+        if role == _TextAlignmentRole:
             return self.alignment(col)
-        if role == Qt.ItemDataRole.FontRole:
+        if role == _FontRole:
             return self.fonts[col]
-        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole) and (
-                col != 1 or role != Qt.ItemDataRole.DecorationRole):
+        if role not in (_DisplayRole, _ForegroundRole, _ToolTipRole) and (
+                col != 1 or role != _DecorationRole):
             return None
         track = self.track_at(index.row())
         if track is None:
             return None
-        if role == Qt.ItemDataRole.DisplayRole:
+        if role == _DisplayRole:
             match col:
                 case 0:
                     if self.album_view and track.disc and track.number:
@@ -2088,6 +2113,8 @@ class TrackModel(QAbstractTableModel):
                     if track.missing:
                         status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
                         return f"{track.title} · {status}"
+                    if self.list_mode and track.artist:
+                        return f"{track.title}  ·  {track.credit}"
                     return track.title
                 case 2:
                     artist = track.artist or self.translate("Unknown artist")
@@ -2096,13 +2123,13 @@ class TrackModel(QAbstractTableModel):
                     return track.album or self.translate("Unknown album")
                 case 4:
                     return self.translate("Live") if track.live else clock(track.duration)
-        if role == Qt.ItemDataRole.DecorationRole and col == 1:
+        if role == _DecorationRole and col == 1:
             view = self.parent()
             ratio = view.devicePixelRatioF() if isinstance(view, QWidget) else 1.
             return self.artwork.get(track.artwork, track.album or track.title, self.cover_size, ratio)
-        if role == Qt.ItemDataRole.ForegroundRole:
-            return QColor(self.colors["accent"] if track.id == self.active and col <= 1 else self.colors["text"] if col == 1 else self.colors["dim"])
-        if role == Qt.ItemDataRole.ToolTipRole:
+        if role == _ForegroundRole:
+            return self.inks["accent" if track.id == self.active and col <= 1 else "text" if col == 1 else "dim"]
+        if role == _ToolTipRole:
             if track.missing:
                 status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
                 return f"{status}\n{track.path}"
@@ -2228,10 +2255,16 @@ class TrackTable(QTableView):
             super().mouseDoubleClickEvent(event)
 
     def fit_rows(self):
+        # The header inherits the final font and style only after insertion.
         self.ensurePolished()
+        QTimer.singleShot(0, self, self.fit_visible_rows)
         heading = self.horizontalHeader().sizeHint().height()
         self.setFixedHeight(heading + 2 * self.frameWidth()
                             + self.verticalHeader().defaultSectionSize() * self.model().rowCount())
+
+    def fit_visible_rows(self):
+        if self.isVisible():
+            self.setFixedHeight(self.height() - self.viewport().height() + self.verticalHeader().length())
 
     reorder_station = None
     edge_scroll = None

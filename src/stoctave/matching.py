@@ -23,7 +23,7 @@ def local_picks(db, limit=8):
     limit = max(1, min(limit, 24))
     songs = "SELECT id,title,artist FROM tracks WHERE missing=0 AND server_id=''"
     favorites = db.query(songs + """ AND favorite=1 AND last_played<? ORDER BY last_played,id LIMIT ?""",
-                         (int(time()) - 30*86400, limit))
+                         ((int(time()) - 30*86400) * 1_000_000_000, limit))
     grouped = db.query("""WITH editions AS (
         SELECT min(t.id) AS first_id, t.album AS name, coalesce(nullif(t.album_artist,''),t.artist) AS credit,
             max(t.plays)>0 AS started, max(t.added) AS newest

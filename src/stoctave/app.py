@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
-from . import browse, connectivity, playback, scan_trace, sources
+from . import browse, connectivity, details as detail_ui, playback, scan_trace, sources
 from .folders import MusicFolders
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
@@ -167,6 +167,8 @@ class Window(QMainWindow):
         self.snapshots = {}
         self.filters = {}
         self.page_numbers = {}
+        self.list_positions = {}
+        self.active_collection = None
         self.sort = "title"
         self.album_grid = self.settings.get("album_grid", True)
         self.group_page = 0
@@ -203,6 +205,7 @@ class Window(QMainWindow):
         self.equalizer_popup = None
         self.settings_tab = 0
         self.close_waiters = set()
+        self.discovery_workers = []
         self.tray_tip_sent = False
         self.notice = ""
         self.lyrics = []
@@ -336,6 +339,7 @@ class Window(QMainWindow):
         self.split.setHandleWidth(7)
         base.addWidget(self.split, 1)
 
+        self.sidebar_state = None
         self.icon_rail = False
         self.rail = GlassPanel(self.colors(), radius=RADIUS_PANEL, vertical=True, floating=True)
         self.rail.setObjectName("rail")
@@ -384,8 +388,8 @@ class Window(QMainWindow):
         bar.addWidget(self.back_button)
         bar.addWidget(self.forward_button)
         self.search = SearchEdit()
-        self.search.setPlaceholderText(self.text("Search your music"))
-        self.search.setAccessibleName(self.text("Search your music"))
+        self.search.setPlaceholderText(self.text("Search local library"))
+        self.search.setAccessibleName(self.text("Search local library"))
         self.search.setToolTip(self.text('Try artist:"Miles Davis", path:"Live Demos", codec:FLAC, or rating:4+'))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(65)
@@ -476,9 +480,10 @@ class Window(QMainWindow):
         self.notice_label.setVisible(bool(text) and self.settings.get("notifications", True))
         self.notice_label.setToolTip(text)
 
-    def sidebar(self):
-        playlists = self.db.query(
-            "SELECT id,name,rules IS NOT NULL,folder FROM playlists ORDER BY folder COLLATE NOCASE,name COLLATE NOCASE")
+    def sidebar(self, playlists=None):
+        if playlists is None:
+            playlists = self.db.query("SELECT id,name,rules IS NOT NULL,folder FROM playlists "
+                                      "ORDER BY folder COLLATE NOCASE,name COLLATE NOCASE")
         signature = (self.icon_rail, tuple(self.settings.get("hidden_nav", [])), playlists)
         if signature == self.nav_signature:
             for target, (entry, picture) in self.nav_entries.items():
@@ -510,13 +515,14 @@ class Window(QMainWindow):
             if self.icon_rail:
                 entry.setText("")
                 entry.setFixedHeight(34)
-                entry.setStyleSheet("padding: 0px")
+                entry.setStyleSheet("padding: 0px; text-align: center")
             chosen(entry, self.selection == (title, None))
             self.nav_layout.addWidget(entry)
         self.nav_layout.addSpacing(10)
         self.nav_layout.addWidget(rule())
         if self.icon_rail:
-            self.nav_layout.addWidget(self.control("Playlists", "list", self.playlist_chooser))
+            self.nav_layout.addWidget(self.control("Playlists", "list", self.playlist_chooser),
+                                      0, Qt.AlignmentFlag.AlignHCenter)
             return
         playlist_header = QWidget()
         header = stack(playlist_header, horizontal=True, margins=(10, 0, 0, 0))
@@ -554,6 +560,9 @@ class Window(QMainWindow):
 
     def capture_page(self):
         self.page_numbers[self.selection] = self.group_page
+        if self.active_collection is not None:
+            self.list_positions[self.selection] = (self.active_collection.verticalScrollBar().value(),
+                                                   self.active_collection.currentRow())
         scroll = getattr(self, "active_scroll", None)
         outer = scroll.verticalScrollBar().value() if scroll else 0
         if self.active_table:
@@ -664,7 +673,7 @@ class Window(QMainWindow):
         self.back_button.setEnabled(self.history_index > 0)
         self.forward_button.setEnabled(self.history_index < len(self.history) - 1)
         self.active_table = None
-        self.active_scroll = None
+        self.active_scroll = self.active_collection = None
         self.playlist_panel = None
         self.feature_play = self.resume_panel = None
         self.page_lyrics = None
@@ -703,7 +712,16 @@ class Window(QMainWindow):
         if self.active_table:
             if 0 <= row < self.active_table.model().rowCount():
                 self.active_table.selectRow(row)
-            self.active_table.verticalScrollBar().setValue(position)
+            bar = self.active_table.verticalScrollBar()
+            bar.setValue(position)
+            if position:
+                QTimer.singleShot(0, bar, lambda b=bar: b.setValue(position))
+        if self.active_collection is not None and self.selection in self.list_positions:
+            top, index = self.list_positions[self.selection]
+            if 0 <= index < self.active_collection.count():
+                self.active_collection.setCurrentRow(index)
+            bar = self.active_collection.verticalScrollBar()
+            QTimer.singleShot(0, bar, lambda b=bar: b.setValue(top))
         if self.active_scroll:
             self.active_scroll.verticalScrollBar().setValue(outer)
             if outer:
@@ -748,7 +766,7 @@ class Window(QMainWindow):
                              0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
 
-    def open_radio(self):
+    def show_radio_library(self):
         self.navigate("Explore")
         self.explore_page.switch("Radio")
 
@@ -760,7 +778,7 @@ class Window(QMainWindow):
         items = {-key: name for key, name in rows}
         items.update({key: lookup[key].title for key in recent if key in lookup})
         if items:
-            self.heading(layout, "Radio", "View all", self.open_radio)
+            self.heading(layout, "Radio", "View all", self.show_radio_library)
             controls = [button(name, lambda checked=False, k=key: self.play_track(k), style="nav", picture="play",
                                color=self.colors()["accent"]) for key, name in list(items.items())[:6]]
             layout.addWidget(ActionGrid(controls, columns=2))
@@ -951,6 +969,7 @@ class Window(QMainWindow):
                     item.setToolTip(title)
                     item.setData(Qt.ItemDataRole.UserRole, (name, artist, release))
                     listing.addItem(item)
+                self.active_collection = listing
                 listing.itemActivated.connect(lambda item: self.navigate("Album", item.data(Qt.ItemDataRole.UserRole)))
                 layout.addWidget(listing)
             self.pager(layout, len(results) > count)
@@ -973,6 +992,7 @@ class Window(QMainWindow):
         count = 24
         records = self.db.groups("artist", count + 1, self.group_page * count, with_art=True, **self.collection_options("Artists"))
         artists = [(value, value or self.text("Unknown artist"), total, art) for value, total, art in records[:count]]
+        photos = self.db.setting("artist_photos", {})
         if not artists:
             layout.addWidget(label(self.text("Nothing to show in this collection."), "muted"))
         elif grid:
@@ -986,7 +1006,7 @@ class Window(QMainWindow):
                 tile.clicked.connect(lambda _checked=False, key=value: self.navigate("Group", ("artist", key)))
                 tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 inside = stack(tile, margins=(7, 7, 7, 6), spacing=4)
-                cover = self.art.widget(artwork, name, size=64, circle=True)
+                cover = self.art.widget(photos.get(value) or artwork, name, size=64, circle=bool(photos.get(value)))
                 cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 inside.addWidget(cover, 0, Qt.AlignmentFlag.AlignHCenter)
                 for text, style in ((name, "trackTitle"), (credit, "tertiary")):
@@ -1013,6 +1033,7 @@ class Window(QMainWindow):
 
     def collection_list(self, title, rows, visible, activate, *, covers=False):
         listing = QListWidget()
+        self.active_collection = listing
         listing.setObjectName("collectionList")
         listing.setItemDelegate(CollectionRow(listing))
         listing.setAccessibleName(self.text(title))
@@ -1065,6 +1086,7 @@ class Window(QMainWindow):
             listing.addItem(item)
         listing.itemActivated.connect(lambda item: self.navigate("Group", (field, item.data(Qt.ItemDataRole.UserRole))))
         if records:
+            self.active_collection = listing
             listing.setMinimumHeight(min(len(records), 12) * 35 + 8)
             layout.addWidget(listing)
             self.pager(layout, len(records) > PAGE)
@@ -1114,7 +1136,8 @@ class Window(QMainWindow):
             if detail == ("artist", ""):
                 title = self.text("Unknown artist")
             if detail[0] == "artist" and detail[1]:
-                albums = self.db.albums(limit=6, sort="title", artist=detail[1], editions=True)
+                albums = self.db.albums(limit=60, sort=self.settings.get("discography_sort", "title"),
+                                        artist=detail[1], editions=True, discography=True)
         elif view == "Playlist":
             found = self.db.query("SELECT name,rules,cover,folder FROM playlists WHERE id=?", (detail,))
             title = found[0][0] if found else "Playlist"
@@ -1143,7 +1166,8 @@ class Window(QMainWindow):
                 subtitle = self.text("Similar titles, artists, albums or paths")
         album_detail = view == "Album" and bool(samples)
         artist_detail = view == "Group" and detail[0] == "artist"
-        if not (album_detail or artist_detail or view in LibraryHeader.pages):
+        playlist_detail = view == "Playlist" and bool(samples)
+        if not (album_detail or artist_detail or playlist_detail or view in LibraryHeader.pages):
             self.heading(layout, title, subtitle=subtitle)
         if view == "Search" and self.db.fts:
             tolerance = CheckBox(self.text("Include similar matches"))
@@ -1155,13 +1179,13 @@ class Window(QMainWindow):
                       lambda: self.play_collection(reader(0, -1, ids=True), skip_unavailable_head=view == "Playlist"),
                       style="primary", picture="play", color=self.colors()["on_accent"])
         play.setEnabled(bool(samples) and view != "Missing")
-        if view != "Missing" and not (album_detail or artist_detail):
+        if view != "Missing" and not (album_detail or artist_detail or playlist_detail):
             actions.append(play)
-        if view == "Playlist" and found:
+        if view == "Playlist" and found and not playlist_detail:
             actions.append(button(self.text("Manage playlist"), lambda: self.manage_playlist(detail), picture="more"))
             actions.append(self.control("Find tracks in this playlist", "search", lambda: self.filter_playlist(detail)))
         if (view == "Album" and not album_detail or view == "Group" and detail[0] == "folder"
-                or view == "Playlist" and found and found[0][1]):
+                or view == "Playlist" and not playlist_detail and found and found[0][1]):
             actions.append(self.pin_control(view, detail, title))
         order = None
         if view not in ("Playlist", "Album", "Missing", "Duplicates"):
@@ -1178,14 +1202,36 @@ class Window(QMainWindow):
         if album_detail:
             self.album_detail_page(layout, title, subtitle, samples[0], detail, reader, play)
             return
+        if view == "Favorites":
+            detail_ui.favorite_collections(self, layout)
+        if playlist_detail:
+            panel = GlassPanel(self.colors(), bright=True)
+            panel.set_tint(self.art.ambient(found[0][2] or samples[0].artwork))
+            row = stack(panel, horizontal=True, margins=12, spacing=12)
+            cover = found[0][2]
+            self.playlist_thumb = self.art.widget(cover, title, 70) if cover else self.art.collage(samples, 70)
+            row.addWidget(self.playlist_thumb, 0, Qt.AlignmentFlag.AlignTop)
+            column = QWidget()
+            inside = stack(column, spacing=8)
+            inside.addWidget(self.detail_identity(title, self.text(subtitle)))
+            inside.addWidget(detail_ui.collection_actions(self, title, reader, play, (
+                ("Manage playlist", lambda: self.manage_playlist(detail)),
+                ("Find tracks in this playlist", lambda: self.filter_playlist(detail)))))
+            row.addWidget(column, 1)
+            layout.addWidget(panel)
         if artist_detail:
-            self.artist_detail_header(layout, title, samples, albums, play, order)
-            if albums:
-                self.heading(layout, "Albums")
-                releases = [((name, artist, release), name, artwork, count) for name, artist, artwork, count, release in albums]
-                visible = 2 if self.settings.get("scale", 100) >= 130 else 3
-                layout.addWidget(self.collection_list("Albums", releases, visible,
-                                                      lambda key: self.navigate("Album", key), covers=True))
+            self.artist_detail_header(layout, title, samples, albums, play, order, reader)
+            groups = {"Albums": [], "Singles": [], "Appears on": []}
+            for name, artist, artwork, count, release, single, _, _ in albums:
+                category = ("Appears on" if artist and detail[1] not in artist.split(" · ")
+                            else "Singles" if single else "Albums")
+                groups[category].append(((name, artist, release), name, artwork, count))
+            for category, releases in groups.items():
+                if releases:
+                    self.heading(layout, category)
+                    visible = 2 if self.settings.get("scale", 100) >= 130 else 3
+                    layout.addWidget(self.collection_list("Albums", releases, min(visible, len(releases)),
+                                                          lambda key: self.navigate("Album", key), covers=True))
             if samples:
                 self.heading(layout, "Tracks")
         elif actions:
@@ -1202,7 +1248,7 @@ class Window(QMainWindow):
             sections.addWidget(track_section, 1)
             self.playlist_panel = self.playlist_summary(samples, found[0][2] if found else "")
             sections.addWidget(self.playlist_panel, 0, Qt.AlignmentFlag.AlignTop)
-            self.playlist_panel.setVisible(self.center.width() >= self.ui_size(680))
+            self.fit_playlist(self.center.width())
             layout.addWidget(split, 1)
         else:
             self.track_table(layout, reader, album_view=view == "Album")
@@ -1229,29 +1275,62 @@ class Window(QMainWindow):
                 text.addWidget(line)
         return details
 
-    def artist_detail_header(self, layout, title, samples, albums, play, order):
+    def fit_playlist(self, width):
+        wide = width >= self.ui_size(680)
+        self.playlist_panel.setVisible(wide)
+        self.playlist_thumb.setVisible(not wide)
+
+    def artist_detail_header(self, layout, title, samples, albums, play, order, reader):
         panel = GlassPanel(self.colors(), bright=True)
-        contents = stack(panel, margins=10, spacing=7)
+        contents = stack(panel, margins=12, spacing=8)
         identity = QWidget()
-        row = stack(identity, horizontal=True, spacing=10)
-        artwork = next((key for _, _, key, _, _ in albums if key), samples[0].artwork if samples else "")
-        row.addWidget(self.art.widget(artwork, size=min(90, self.ui_size(68)), circle=True))
-        row.addWidget(self.detail_identity(title, self.text("Artist")), 1)
+        row = stack(identity, horizontal=True, spacing=12)
+        name = self.selection[1][1]
+        photo = self.db.setting("artist_photos", {}).get(name)
+        fallback = next((a[2] for a in albums if a[2]), samples[0].artwork if samples else "")
+        banner = self.settings.get("views", {}).get("Artists", {}).get("banner", True)
+        if banner:
+            panel.set_tint(self.art.ambient(photo or fallback))
+        row.addWidget(self.art.widget(photo or fallback, title, self.ui_size(88 if banner else 48), circle=bool(photo)))
+        recent = self.db.tracks(group=("artist", name), sort="played", limit=1)
+        caption = self.text("Artist")
+        if recent and recent[0].last_played:
+            caption += "  ·  " + self.text("Last played") + " " + datetime.fromtimestamp(recent[0].last_played / 1_000_000_000).strftime("%x")
+        row.addWidget(self.detail_identity(title, caption), 1)
         contents.addWidget(identity)
-        contents.addWidget(ActionGrid([play, order], columns=2, compact=True))
+
+        def sort_releases(key):
+            self.settings["discography_sort"] = key
+            self.save_state()
+            self.render()
+
+        extra = [("Choose artist photo", lambda: self.choose_cover("artist", name))]
+        if photo:
+            extra.append(("Remove artist photo", lambda: self.apply_cover("artist", name, "")))
+        for text, key in (("Releases by title", "title"), ("Most played releases", "popular"), ("Recently added", "added")):
+            extra.append((text, lambda checked=False, k=key: sort_releases(k)))
+        contents.addWidget(detail_ui.collection_actions(self, title, reader, play, extra))
         layout.addWidget(panel)
+        layout.addWidget(order, 0, Qt.AlignmentFlag.AlignLeft)
 
     def album_detail_page(self, layout, title, subtitle, track, detail, reader, play):
         header = QWidget()
         content = stack(header, spacing=6)
         credit = self.text(subtitle) if not detail[1] else subtitle
         content.addWidget(self.detail_identity(title, "  ·  ".join(filter(None, (credit, track.year)))))
-        pin = self.pin_control("Album", detail, title)
-        lookup = self.online_lookup_button(track, detail)
-        content.addWidget(ActionGrid([play, pin, lookup], compact=True))
+        from .lookup import online_menu
+        content.addWidget(detail_ui.collection_actions(self, title, reader, play, (
+            ("Online lookup", lambda: online_menu(self, header, track, detail)),
+            ("Track details", lambda: self.navigate("Track", track.id)))))
         cover = self.art.widget(track.artwork, track.album or track.title, 75, ambient=True)
         page = AlbumDetailLayout(header, cover, self.settings.get("scale", 100), track.genre)
         self.track_table(page.tracks, reader, album_view=True)
+        if self.active_table and self.active_table.model().rowCount() <= 5:
+            self.active_table.fit_rows()
+            if track.artist:
+                page.tracks.addWidget(button(track.credit, lambda: self.navigate("Group", ("artist", track.artist.split(" · ")[0])),
+                                             style="nav", picture="artist", color=self.colors()["accent"]))
+            page.tracks.addStretch()
         layout.addWidget(page, 1)
 
     def playlist_summary(self, tracks, cover):
@@ -1271,6 +1350,7 @@ class Window(QMainWindow):
 
     def detail_hero(self, layout, title, subtitle, category, track):
         panel = GlassPanel(self.colors(), radius=RADIUS_XL, bright=True)
+        panel.set_tint(self.art.ambient(track.artwork))
         cover = self.art.widget(track.artwork, track.album or track.title, min(188, self.ui_size(146)), ambient=True)
         column = QWidget()
         content = stack(column, spacing=7)
@@ -1331,6 +1411,8 @@ class Window(QMainWindow):
         self.heading(layout, "Lyrics", "Attach lyrics file…", lambda: self.attach_lyrics(track))
         lyrics = self.track_lyrics(track)
         if lyrics:
+            layout.addWidget(button(self.text("Immersive lyrics"), lambda: detail_ui.immersive(self, track, lyrics),
+                                    style="flat"), 0, Qt.AlignmentFlag.AlignLeft)
             listing = LyricsView(lyrics, self.motion_enabled)
             listing.setAccessibleName(self.text("Lyrics"))
             listing.setMinimumHeight(min(8, len(lyrics)) * (listing.fontMetrics().height() + 16) + 6)
@@ -1346,10 +1428,20 @@ class Window(QMainWindow):
                 layout.addWidget(button(self.text("Find lyrics…"), lambda: lookup(self, track, None, "lyrics"), style="flat"),
                                  0, Qt.AlignmentFlag.AlignLeft)
 
-        self.heading(layout, "Music server track" if track.server_id else "File details", "Rate track",
-                     lambda: self.rate_track(track))
+        credits = [(k, v) for k, v in (("Artist", track.artist), ("Album artist", track.album_artist),
+                   ("Album", track.album), ("Year", track.year)) if v]
+        if credits:
+            credit_panel = GlassPanel(self.colors())
+            lines = stack(credit_panel, margins=12, spacing=8)
+            for key, value in credits:
+                line = label(self.text(key) + "  ·  " + value, "strong")
+                line.setTextFormat(Qt.TextFormat.PlainText)
+                line.setWordWrap(True)
+                lines.addWidget(line)
+            detail_ui.disclosure(self, layout, "Credits", credit_panel)
         format_label = "Catalog format" if track.server_id else "Format"
         details = [(name, value) for name, value in (
+            ("Bitrate", f"{track.bitrate // 1000} kbps" if track.bitrate else ""),
             (format_label, track.codec), ("Sample rate", f"{track.rate / 1000:g} kHz" if track.rate else ""),
             ("Bit depth", f"{track.depth}-bit" if track.depth else ""), ("Channels", str(track.channels) if track.channels else ""),
             ("Genre", track.genre), ("Rating", f"{track.rating} / 5" if track.rating else ""),
@@ -1371,14 +1463,15 @@ class Window(QMainWindow):
             fields.append(field)
         if fields:
             summary.addWidget(ActionGrid(fields))
-        path = label(track.server_name if track.server_id else Path(track.path).name, "mono")
+        path = label(track.server_name if track.server_id else track.path, "mono")
         path.setTextFormat(Qt.TextFormat.PlainText)
         path.setToolTip(track.server_name if track.server_id else track.path)
         path.setWordWrap(True)
         path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         summary.addWidget(path)
-        layout.addWidget(panel)
+        summary.addWidget(button(self.text("Rate track"), lambda: self.rate_track(track), style="flat"))
+        detail_ui.disclosure(self, layout, "Music server track" if track.server_id else "File details", panel)
         layout.addStretch()
 
     def play_track_detail(self, track):
@@ -1491,6 +1584,7 @@ class Window(QMainWindow):
             return
         simple = self.selection[0] in ("Songs", "Favorites") and self.preference("list")
         if simple:
+            model.list_mode = True
             model.show_track_credit = False
         widget = table(model, simple or self.settings.get("density") == "Compact")
         if simple:
@@ -1653,6 +1747,15 @@ class Window(QMainWindow):
                 self.notify(str(error))
 
     def apply_cover(self, table, key, art):
+        if table == "artist":
+            photos = self.db.setting("artist_photos", {})
+            if art:
+                photos[key] = art
+            else:
+                photos.pop(key, None)
+            self.db.configure("artist_photos", photos)
+            self.render()
+            return
         sql = "UPDATE tracks SET custom_artwork=? WHERE id=?" if table == "tracks" else "UPDATE playlists SET cover=? WHERE id=?"
         self.db.write(sql, (art, key))
         self.reload_current()
@@ -1928,15 +2031,23 @@ class Window(QMainWindow):
         narrow = self.width() < max(600, self.ui_size(560))
         icons = (not narrow and self.width() < max(900, self.ui_size(840))
                  and self.compact_pane is None and self.sidebar_visible)
+        state = (narrow, icons, self.compact_window(), self.width() < self.ui_size(730), self.compact_pane,
+                 self.sidebar_visible, self.inspect_visible, self.ui_size(171))
+        if self.sidebar_state == state:
+            self.update_search_toolbar()
+            return
+        self.sidebar_state = state
         restore = getattr(self, "was_compact", False) and not self.compact_window()
         self.was_compact = self.compact_window()
-        if self.icon_rail != icons:
+        rail_changed = self.icon_rail != icons
+        if rail_changed:
             self.icon_rail = icons
             self.rail_layout.setContentsMargins(*(8, 10, 8, 10) if icons else (15, 15, 15, 14))
             self.wordmark.setVisible(not icons)
             self.settings_entry.setText("" if icons else self.text("Settings"))
-            self.nav_signature = None
-            self.sidebar()
+            self.settings_entry.setStyleSheet("padding: 8px 0; text-align: center" if icons else "")
+            playlists = self.nav_signature[-1] if self.nav_signature else None
+            self.sidebar(playlists)
         self.rail.setMinimumWidth(76 if icons else self.ui_size(171))
         navigation_only = narrow and self.compact_pane == "navigation"
         self.rail.setMaximumWidth(16_777_215 if navigation_only else 76 if icons else 390)
@@ -1957,6 +2068,8 @@ class Window(QMainWindow):
         inspector_only = self.compact_pane == "inspector" and self.width() < self.ui_size(730)
         self.inspector.setMaximumWidth(16_777_215 if inspector_only else 400)
         self.center.setVisible(not (navigation_only or inspector_only))
+        if rail_changed and not navigation_only and not inspector_only:
+            self.split.setSizes([76 if icons else self.desktop_sizes[0], self.desktop_sizes[1], self.desktop_sizes[2]])
         self.update_toolbar()
 
     def toggle_inspector(self):
@@ -2088,19 +2201,26 @@ class Window(QMainWindow):
                 track.codec, f"{track.rate / 1000:g} kHz" if track.rate else "",
                 f"{track.depth}-bit" if track.depth else "", f"{track.channels} ch" if track.channels else "",
             ) if part)
+            if source or track.server_id or track.bitrate:
+                inside.addWidget(label(self.text("Source format"), "caption"))
             if track.server_id:
                 self.stream_label = label(self.stream_description(), "muted")
                 self.stream_label.setWordWrap(True)
                 inside.addWidget(self.stream_label)
-            elif source and not self.companion_inspector:
+            elif source:
                 source_line = label(source, "strong")
                 source_line.setWordWrap(True)
                 inside.addWidget(source_line)
             if track.bitrate:
                 inside.addWidget(label(f"Source bitrate  {track.bitrate // 1000} kbps", "mono"))
+            inside.addWidget(label(self.text("App processing"), "caption"))
             self.processing_label = label(self.processing_summary(), "muted")
             self.processing_label.setWordWrap(True)
             inside.addWidget(self.processing_label)
+            sink = label(self.text("Negotiated GStreamer sink input"), "caption")
+            sink.setWordWrap(True)
+            sink.setToolTip(self.text("The physical device format may differ."))
+            inside.addWidget(sink)
             self.output_label = label(self.engine.signal_format() or self.text("Output format unavailable"), "mono")
             self.output_label.setWordWrap(True)
             inside.addWidget(self.output_label)
@@ -2655,7 +2775,9 @@ class Window(QMainWindow):
                 import bisect
                 row = bisect.bisect_right(self.lyrics, self.position, key=lambda line: line[0]) - 1
                 detail = self.page_lyrics if self.selection == ("Track", self.current.id) else None
-                for listing in (self.lyric_list, detail):
+                immersive = getattr(self, "immersive", None)
+                full = immersive[1] if immersive and immersive[0] == self.current.id else None
+                for listing in (self.lyric_list, detail, full):
                     if listing:
                         listing.set_active(row)
         self.sync_windows_media()
@@ -4760,7 +4882,7 @@ class Window(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.closing or not hasattr(self, "transport_grid"):
+        if not hasattr(self, "transport_grid") or self.closing:
             return
         self.update_transport_layout()
         self.update_sidebars()
@@ -4777,7 +4899,7 @@ class Window(QMainWindow):
             if target is getattr(self, "center", None) and hasattr(self, "online_search"):
                 self.update_search_toolbar()
             if target is getattr(self, "center", None) and getattr(self, "playlist_panel", None):
-                self.playlist_panel.setVisible(event.size().width() >= self.ui_size(680))
+                self.fit_playlist(event.size().width())
             if target is getattr(self, "inspector_scroll", None) and self.inspector_cover:
                 self.inspector_cover.set_square(self.inspector_art_size(target))
         return super().eventFilter(target, event)
@@ -4827,6 +4949,17 @@ class Window(QMainWindow):
             self.listenbrainz.stop()
         self.pending_imports.clear()
         self.scan_callbacks.clear()
+        # A canceled local search may still be between SQLite reads. Let it
+        # release the profile even if its provider page has already gone away.
+        for worker, stop in self.discovery_workers:
+            stop.set()
+        for worker, _ in self.discovery_workers:
+            worker.join(.025)
+            if worker.is_alive():
+                QTimer.singleShot(40, self, self.close)
+                event.ignore()
+                return
+        self.discovery_workers.clear()
         waiting = False
         for worker in (self.waveforms.stop(), self.maintenance, self.scan_thread):
             if worker and worker.isRunning():

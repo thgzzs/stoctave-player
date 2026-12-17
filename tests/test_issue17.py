@@ -430,6 +430,135 @@ class PlayerChecks(unittest.TestCase):
         self.assertEqual((result[0], len(result[1]), progress.call_count), (1, 1, 2))
         self.assertEqual(jobs[0][1].read_bytes(), b"existing")
 
+    def test_quit_stops_local_discovery_before_releasing_profile(self):
+        from time import sleep
+        started, stopped = Event(), Event()
+
+        def pending(db, stop):
+            started.set()
+            if stop.wait(3):
+                db.local_counts()
+                stopped.set()
+
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        with patch("stoctave.suggestions.suggestions", pending):
+            w.navigate("Explore")
+            self.assertTrue(started.wait(2))
+            w.navigate("Home")
+            w.quit_player()
+            for _ in range(100):
+                if w.closed:
+                    break
+                self.app.processEvents()
+                sleep(.01)
+            self.assertTrue(w.closed)
+            self.assertTrue(stopped.is_set())
+
+    def test_discovery_offline_outage_retry_and_empty_result(self):
+        from PySide6.QtWidgets import QPushButton
+        self.locals()
+        self.db.write("UPDATE tracks SET album='Local record',artist='Ada',genre='Jazz'")
+        self.db.configure("preferences", dict(offline=True, reduce_motion=True))
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        w.navigate("Explore")
+        self.app.processEvents()
+        page = w.explore_page.pages["Discover"]
+        self.assertFalse(page.retry.isVisible())
+        self.assertFalse(page.forward.isVisible())
+        page.query.setText("remember this")
+        with patch.object(page.client, "browse") as browse:
+            page.submit_search()
+            browse.assert_not_called()
+        self.assertFalse(page.retry.isVisible())
+        self.assertTrue(page.suggestions.isVisible())
+        from stoctave.suggestions import suggestions
+        page.suggestions.lookup.cancel()
+        page.suggestions.populate(suggestions(self.db, Event()), "")
+        album = next(b for b in page.suggestions.findChildren(QPushButton)
+                     if b.text().startswith("Local record") and not b.isHidden())
+        album.click()
+        self.assertEqual(w.selection[0], "Album")
+        w.go(-1)
+        connectivity.set_offline(False)
+        page.show_results(None, "Online lookup timed out.")
+        self.assertTrue(page.retry.isVisible())
+        page.query.setText("different text")
+        with patch.object(page.inline, "start") as start:
+            page.retry.click()
+            start.assert_called_once()
+            self.assertEqual(page.query.text(), "remember this")
+        page.show_results([])
+        self.assertFalse(page.retry.isVisible())
+        self.assertFalse(page.forward.isVisible())
+        self.assertTrue(page.suggestions.isVisible())
+        page.show_results(None, "Invalid credentials")
+        self.assertFalse(page.retry.isVisible())
+
+    def test_station_retry_restores_filters_and_clears_on_success(self):
+        from stoctave.explore import RadioPage
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        page = RadioPage(w)
+        page.search.setText("Radio")
+        page.filters["tag"].setText("Jazz")
+        with patch.object(page.lookup, "start") as start:
+            page.search_stations()
+            start.call_args.args[1](None, "Online lookup timed out.")
+            self.assertFalse(page.retry.isHidden())
+            page.search.setText("Other")
+            page.filters["tag"].clear()
+            page.retry.click()
+            self.assertEqual(page.search.text(), "Radio")
+            self.assertEqual(page.filters["tag"].text(), "Jazz")
+            start.call_args.args[1]([], "")
+            self.assertTrue(page.retry.isHidden())
+
+    def test_collection_actions_tags_and_home_resume(self):
+        from PySide6.QtWidgets import QPushButton, QLabel
+        ids = self.locals()
+        self.db.write("UPDATE tracks SET artist='Sky',genre='Jazz',album='Sun'")
+        self.db.mark_played(ids[1])
+        self.db.write("UPDATE tracks SET release_type='single',album='Moon' WHERE id=?", (ids[0],))
+        self.db.write("UPDATE tracks SET album_artist='Compilation',album='Stars' WHERE id=?", (ids[1],))
+        self.db.configure("preferences", dict(reduce_motion=True, offline=True))
+        w = self.window()
+        self.addCleanup(w.quit_player)
+        w.resize(1440, 850)
+        w.navigate("Group", ("artist", "Sky"))
+        self.app.processEvents()
+        labels = {c.text() for c in w.page.findChildren(QLabel)}
+        self.assertTrue({"Albums", "Singles", "Appears on"} <= labels)
+        self.assertTrue(self.db.groups("folder", search=self.root.name))
+        self.assertEqual(self.db.groups("genre", search="zz", sort="count"), [("Jazz", 4)])
+        w.navigate("Album", self.db.edition_key(ids[0]))
+        for _ in range(3):
+            self.app.processEvents()
+        self.assertEqual(w.active_table.verticalScrollBar().maximum(), 0)
+        controls = {b.accessibleName(): b for b in w.page.findChildren(QPushButton) if b.isVisible()}
+        controls["Add to favorites"].click()
+        self.assertFalse(self.db.track(ids[0]).favorite)
+        self.assertEqual(self.db.setting("favorite_collections")[0][2], "Moon")
+        with patch.object(w, "play_collection") as play:
+            controls["Shuffle"].click()
+            self.assertEqual(play.call_args.args[0], [ids[0]])
+        w.open_track(ids[0], playing=False)
+        w.navigate("Home")
+        self.app.processEvents()
+        self.assertTrue(w.resume_panel.isVisible())
+        self.assertEqual(w.feature_play.text(), "Resume")
+        w.is_playing = True
+        w.update_play_state()
+        self.assertFalse(w.resume_panel.isVisible())
+        w.is_playing = False
+        w.navigate("Track", ids[0])
+        self.app.processEvents()
+        for name in ("Credits", "File details"):
+            toggle = next(b for b in w.page.findChildren(QPushButton) if b.isVisible() and b.text() == name)
+            toggle.click()
+            self.assertTrue(toggle.isChecked())
+
     def test_scaled_settings_controls_desktop(self):
         from PySide6.QtCore import QPoint, QRect, Qt
         from stoctave.browse import home_sections

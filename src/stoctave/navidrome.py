@@ -281,6 +281,8 @@ class Subsonic:
                 raise LookupError("The music server rejected the sign-in.") from None
             if endpoint in connectivity.OPERATIONS and status in (404, 405, 501):
                 raise UnsupportedBrowse("This view is unavailable on this music server.") from None
+            if status in (408, 429, 500, 502, 503, 504):
+                raise LookupError("The music server is temporarily unavailable. Try again later.") from None
             if 300 <= status < 400:
                 raise LookupError("Use the music server’s final address. The server redirected this request.") from None
             raise LookupError("The music server could not complete the request.") from None
