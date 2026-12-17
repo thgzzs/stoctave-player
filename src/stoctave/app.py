@@ -479,9 +479,15 @@ class Window(QMainWindow):
     def sidebar(self):
         playlists = self.db.query(
             "SELECT id,name,rules IS NOT NULL,folder FROM playlists ORDER BY folder COLLATE NOCASE,name COLLATE NOCASE")
-        signature = (self.selection[0], self.selection[1] if self.selection[0] == "Playlist" else None, playlists)
+        signature = (self.icon_rail, tuple(self.settings.get("hidden_nav", [])), playlists)
         if signature == self.nav_signature:
+            for target, (entry, picture) in self.nav_entries.items():
+                active = self.selection == target
+                if entry.property("chosen") != active:
+                    chosen(entry, active)
+                    entry.setIcon(icon(picture, self.colors()["accent" if active else "dim"]))
             return
+        self.nav_entries = {}
         self.nav_signature = signature
         self.empty(self.nav_layout)
         heading = label(self.text("Library").upper(), "caption")
@@ -499,9 +505,12 @@ class Window(QMainWindow):
             entry = button(self.text("Discover" if title == "Explore" else title),
                            lambda _checked=False, page=title: self.navigate(page), style="nav",
                            picture=picture, color=self.colors()["accent"] if self.selection == (title, None) else self.colors()["dim"])
+            self.nav_entries[title, None] = entry, picture
+            entry.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             if self.icon_rail:
                 entry.setText("")
-                entry.setFixedHeight(40)
+                entry.setFixedHeight(34)
+                entry.setStyleSheet("padding: 0px")
             chosen(entry, self.selection == (title, None))
             self.nav_layout.addWidget(entry)
         self.nav_layout.addSpacing(10)
@@ -523,6 +532,7 @@ class Window(QMainWindow):
                 self.nav_layout.addWidget(heading)
             entry = button(name, lambda _checked=False, key=key: self.navigate("Playlist", key), style="nav",
                            picture="genre" if rules else "list", color=self.colors()["dim"])
+            self.nav_entries["Playlist", key] = entry, "genre" if rules else "list"
             chosen(entry, self.selection == ("Playlist", key))
             self.nav_layout.addWidget(entry)
 
@@ -1902,7 +1912,7 @@ class Window(QMainWindow):
             QTimer.singleShot(0, self, self.refresh_resume)
 
     def refresh_resume(self):
-        if self.selection[0] == "Home" and not self.is_playing and self.current:
+        if not self.closing and self.selection[0] == "Home" and not self.is_playing and self.current:
             self.render()
 
     def remember_panels(self):
@@ -4746,7 +4756,7 @@ class Window(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not hasattr(self, "transport_grid"):
+        if self.closing or not hasattr(self, "transport_grid"):
             return
         self.update_transport_layout()
         self.update_sidebars()
