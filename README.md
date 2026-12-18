@@ -2,7 +2,7 @@
 
 Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.14.0 release notes](docs/release-0.14.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.14.1 release notes](docs/release-0.14.1.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
@@ -12,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.14.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.14.1_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)

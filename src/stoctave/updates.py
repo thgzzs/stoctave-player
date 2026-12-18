@@ -290,6 +290,7 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.14.1", "Sort collections directly, adjust album and artist artwork in Appearance and find artist photos on Wikimedia Commons. Improved dialog contrast and streaming controls."),
     Release("0.14.0", "Customize Home, save collection views and explore local music offline. "
             "New detail controls, full-screen lyrics and compact navigation."),
     Release("0.13.1", "Smoother reordering for saved stations, the queue and playlists. "
