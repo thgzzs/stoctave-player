@@ -47,9 +47,11 @@ Use the system Python when creating the environment so it can see the distributi
 ### Home and Library
 
 - Use the button beside **Home** to change the order or visibility of listening shelves. Select **Reset** to restore the default order. Pause playback to bring back the resume card.
-- Open **View options** beside a collection title to filter it or change how it looks. Sorting and appearance persist. Filter text lasts until you close the app. Use the sidebar toggle to expand the icon rail or reach playlists on a small screen.
+- Sort each collection directly below its title. Switch Albums and Artists between artwork and list views, or Songs and Favorites between table and list. Use the main search field to filter your library.
+- **Settings → Appearance** controls artwork size (Large by default) and artist banners. **Settings → Library → Library health** checks the catalog.
+- On an artist page, choose **More actions → Search Wikimedia Commons…** to review the search term, choose a file and preview the photo and license before applying it. **Photo source and license** opens the original file page.
 - **Discover → Search** starts with local picks. A provider receives a query only when you submit it. Select a recent search to refill the field. Clear the query to return to local suggestions.
-- Use the heart on an artist, album or playlist to add the whole collection to Favorites. Use **More actions** for artist photos, discography sorting, album lookup or playlist editing. The pin adds a Home shortcut.
+- Use the heart on an artist, album or playlist to add the whole collection to Favorites. Use **More actions** for artist photos, album lookup or playlist editing. The pin adds a Home shortcut.
 - Open a song to expand **Credits** and **File details**. Use **Immersive lyrics** for full-screen reading and Esc to return.
 
 ### Library and playlists

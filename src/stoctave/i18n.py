@@ -5,6 +5,16 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Sort by": "Ordenar por",
+    "Sort releases": "Ordenar lançamentos",
+    "Sort by track count": "Ordenar por número de faixas",
+    "Show artist banners": "Mostrar banners de artistas",
+    "Search Wikimedia Commons…": "Buscar no Wikimedia Commons…",
+    "Search Wikimedia Commons for": "Buscar no Wikimedia Commons por",
+    "Photo source and license": "Fonte e licença da foto",
+    "Use this photo for {artist}?": "Usar esta foto para {artist}?",
+    "Wikimedia Commons could not complete the search.": "O Wikimedia Commons não conseguiu concluir a busca.",
+    "No photos with author and license information found.": "Nenhuma foto com autoria e licença foi encontrada.",
     "Choose artist photo": "Escolher foto do artista",
     "Remove artist photo": "Remover foto do artista",
     "Releases by title": "Lançamentos por título",

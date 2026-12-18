@@ -393,7 +393,7 @@ def preview_details(host, track, proposed, count, album, release):
     return None
 
 
-def preview_cover(host, data, count):
+def preview_cover(host, data, count, *, photo=None):
     buffer = QBuffer()
     buffer.setData(QByteArray(data))
     buffer.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -402,18 +402,33 @@ def preview_cover(host, data, count):
     if not size.isValid() or size.width() * size.height() > 10_000_000:
         host.notify("The provider returned an invalid cover image.")
         return False
-    reader.setScaledSize(size.scaled(QSize(300, 300), Qt.AspectRatioMode.KeepAspectRatio))
+    height = max(96, min(300, host.screen().availableGeometry().height() - 275)) if photo else 300
+    reader.setScaledSize(size.scaled(QSize(300, height), Qt.AspectRatioMode.KeepAspectRatio))
     image = reader.read()
     if image.isNull():
         host.notify("The provider returned an invalid cover image.")
         return False
     dialog = QDialog(host)
-    dialog.setWindowTitle(host.text("Preview cover from Cover Art Archive"))
+    dialog.setWindowTitle("Wikimedia Commons" if photo else host.text("Preview cover from Cover Art Archive"))
     layout = stack(dialog, margins=15, spacing=10)
     artwork = label()
     artwork.setPixmap(QPixmap.fromImage(image))
     layout.addWidget(artwork, 0, Qt.AlignmentFlag.AlignHCenter)
-    layout.addWidget(label(host.text("Set this cover for {count} library track(s).").format(count=count), "muted"))
+    if photo:
+        from .connectivity import open_link
+        from PySide6.QtWidgets import QScrollArea
+        artist, title, credit, source = photo
+        details = label(host.text("Use this photo for {artist}?").format(artist=artist) + "\n" + title + "\n" + credit)
+        details.setWordWrap(True)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(details)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(button(host.text("Photo source and license"), lambda: open_link(host, source), style="flat"))
+        screen = host.screen().availableGeometry()
+        dialog.resize(min(510, screen.width()-32), min(620, screen.height()-48))
+    else:
+        layout.addWidget(label(host.text("Set this cover for {count} library track(s).").format(count=count), "muted"))
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)

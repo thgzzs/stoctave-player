@@ -202,6 +202,12 @@ class SettingsPage(QWidget):
         for caption, field in (("Theme", self.theme), ("Density", self.density), ("Interface text size", self.scale), ("Language", self.language)):
             self.row(form, caption, field)
 
+        self.artwork_size = self.combo((("Small", 104), ("Medium", 132), ("Large", 180)),
+                                       self.original.get("artwork_size", 180))
+        self.row(form, "Artwork size", self.artwork_size)
+        self.artist_banners = self.check("Show artist banners", self.original.get("artist_banners", True))
+        content.addWidget(self.artist_banners)
+
         picker = QWidget()
         colors = stack(picker, spacing=7)
         samples = stack(horizontal=True, spacing=5)
@@ -402,6 +408,7 @@ class SettingsPage(QWidget):
         content = self.tab("Library")
         self.section(content, "Music locations and backup")
         content.addWidget(button(self.t("Library and backup"), self.host.library_settings, style="flat"))
+        content.addWidget(button(self.t("Library health…"), lambda: self.host.run_maintenance("health"), style="flat"))
         from .connectivity import diagnostics
         self.section(content, "Network and privacy")
         self.offline = self.check("Offline mode", self.original.get("offline", False))
@@ -601,7 +608,8 @@ class SettingsPage(QWidget):
                                                           limiter=self.limiter.isChecked())
         hidden = [item.data(Qt.ItemDataRole.UserRole) for i in range(self.navigation.count())
                   if (item := self.navigation.item(i)).checkState() == Qt.CheckState.Unchecked]
-        updates = dict(output_tunings=self.tunings, theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
+        updates = dict(artwork_size=self.artwork_size.currentData(), artist_banners=self.artist_banners.isChecked(),
+                       output_tunings=self.tunings, theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
                        scale=self.scale.value(), language=self.language.currentData(), hidden_nav=hidden,
                        always_on_top=self.always_on_top.isChecked(), mini_top=self.mini_top.isChecked(), tray=self.tray.isChecked(),
                        notifications=self.notifications.isChecked(),

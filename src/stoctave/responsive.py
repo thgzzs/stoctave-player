@@ -2,6 +2,7 @@
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import QBoxLayout, QSizePolicy, QStackedWidget, QWidget
 
+from . import browse
 from .ui import SPACE, ActionGrid, ElidedLabel, button, chosen, icon, label, stack
 
 
@@ -10,8 +11,9 @@ def page_inset(width):
 
 
 class LibraryHeader(QWidget):
-    """A fixed sibling of the scrolling page. All four pages share the same widgets."""
+    """A fixed sibling of the scrolling page. Collection pages share the same widgets."""
     pages = ("Home", "Albums", "Songs", "Favorites")
+    destinations = ("Home", *browse.COLLECTIONS)
 
     def __init__(self, host):
         super().__init__(host.page)
@@ -23,10 +25,10 @@ class LibraryHeader(QWidget):
         self.title = label("", "heading")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         line.addWidget(self.title, 1)
-        self.toggle = host.control("List view", "list", host.toggle_album_view)
+        self.toggle = host.control("List view", "list", self.toggle_layout)
         self.toggle.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         line.addWidget(self.toggle)
-        self.options = host.control("View options", "more", lambda: host.view_options())
+        self.options = host.control("Customize Home", "more", lambda: browse.customize(host))
         line.addWidget(self.options)
         self.box.addWidget(self.row)
         self.description = label("", "muted")
@@ -45,15 +47,34 @@ class LibraryHeader(QWidget):
         self.count_hint = f"999,999,999 {host.text('tracks')}  ·  999,999,999 {host.text('albums')}"
         self.set_page("Home")
 
+    def toggle_layout(self):
+        view = self.host.selection[0]
+        if view in ("Songs", "Favorites"):
+            views = dict(self.host.settings.get("views", {}))
+            views[view] = dict(views.get(view, {}), list=not self.host.preference("list", False))
+            self.host.settings["views"] = views
+            self.host.capture_page()
+            self.host.save_state()
+            self.host.render()
+        elif view == "Artists":
+            self.host.toggle_artist_view()
+        else:
+            self.host.toggle_album_view()
+
     def set_page(self, page, subtitle=""):
         self.title.setText(self.host.text(page))
-        name = self.host.text("Customize Home" if page == "Home" else "View options")
-        self.options.setToolTip(name)
-        self.options.setAccessibleName(name)
+        self.options.setVisible(page == "Home")
         self.description.setText(subtitle or self.host.text("Browse your local collection"))
-        self.toggle.setVisible(page == "Albums")
-        if page == "Albums":
-            name, symbol = ("List view", "list") if self.host.album_grid else ("Artwork view", "grid")
+        tracks = page in ("Songs", "Favorites")
+        self.toggle.setVisible(tracks or page in ("Albums", "Artists"))
+        if tracks:
+            name, symbol = ("Table", "grid") if self.host.preference("list") else ("List view", "list")
+        elif page in ("Albums", "Artists"):
+            grid = self.host.album_grid if page == "Albums" else self.host.settings.get("artist_grid", True)
+            name, symbol = ("List view", "list") if grid else ("Artwork view", "grid")
+        else:
+            name = None
+        if name:
             self.toggle.setToolTip(self.host.text(name))
             self.toggle.setAccessibleName(self.host.text(name))
             self.toggle.setIcon(icon(symbol, self.host.colors()["text"]))
@@ -64,7 +85,7 @@ class LibraryHeader(QWidget):
     def fit(self):
         width = self.host.page.width()
         inset = page_inset(width)
-        self.box.setContentsMargins(inset, min(inset, 17), inset, 0)
+        self.box.setContentsMargins(inset, min(inset, 20), inset, 0)
         self.row.setFixedHeight(max(self.title.fontMetrics().height(), self.toggle.height()))
         metrics = self.description.fontMetrics()
         height = max(metrics.boundingRect(0, 0, max(1, width-2*inset), 1000,

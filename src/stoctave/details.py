@@ -66,8 +66,7 @@ def favorite_collections(host, layout):
                 continue
             title = playlists[detail]
         key = tuple(detail) if isinstance(detail, list) else detail
-        if host.filters.get("Favorites", "").casefold() in title.casefold():
-            controls.append(button(title, lambda checked=False, v=view, k=key: host.navigate(v, k),
+        controls.append(button(title, lambda checked=False, v=view, k=key: host.navigate(v, k),
                                    style="nav", picture="heart-filled", color=host.colors()["accent"]))
     if controls:
         layout.addWidget(ActionGrid(controls, columns=2))

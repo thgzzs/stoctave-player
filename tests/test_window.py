@@ -999,7 +999,8 @@ class WindowTests(unittest.TestCase):
                 window.show()
                 window.navigate("Albums")
                 grid = window.active_scroll.widget().findChild(AlbumGrid)
-                self.wait_for(lambda: grid.columns >= 5)
+                self.assertEqual(grid.preferred, 180)
+                self.wait_for(lambda: grid.columns >= 4)
                 wide = grid.columns
                 window.resize(480, 840)
                 self.wait_for(lambda: grid.columns < wide)

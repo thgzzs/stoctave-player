@@ -3,7 +3,7 @@ from threading import Event
 
 offline = Event()
 OFFLINE = "Offline mode is on. Enable networking in Library settings to retry."
-PROVIDERS = ("MusicBrainz", "Cover Art Archive", "Radio Browser", "Audius", "LRCLIB", "AcoustID",
+PROVIDERS = ("Wikimedia Commons", "MusicBrainz", "Cover Art Archive", "Radio Browser", "Audius", "LRCLIB", "AcoustID",
              "ListenBrainz", "GitHub")
 OPERATIONS = {"getLyricsBySongId": "Timed lyrics", "getLyrics": "Lyrics", "getAlbumList2": "Albums",
               "getGenres": "Genres", "getPlaylists": "Read playlists", "createPlaylist": "Copy playlist",

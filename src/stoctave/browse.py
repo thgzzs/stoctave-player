@@ -1,11 +1,18 @@
-"""Local browsing preferences. Filter text lives only for this session."""
+"""Home shelf preferences and collection sorting."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
                                QListWidget, QListWidgetItem)
-from .ui import CheckItemDelegate, ChoiceBox, CheckBox, SearchEdit, button, stack
+from .ui import CheckItemDelegate, ChoiceBox, button, stack
 
 SHELVES = ("Continue listening", "Pinned", "Recently played tracks", "Recently added albums", "Radio")
 COLLECTIONS = ("Albums", "Artists", "Songs", "Favorites", "Genres", "Folders")
+
+
+def appearance_defaults(settings):
+    views = settings.get("views", {})
+    settings.setdefault("artist_banners", views.get("Artists", {}).get("banner", True))
+    # Carry forward a previous size when moving to a single appearance setting.
+    settings.setdefault("artwork_size", views.get("Artists", {}).get("edge", views.get("Albums", {}).get("edge", 180)))
 
 
 def home_sections(settings):
@@ -58,72 +65,21 @@ def customize(host):
     dialog.deleteLater()
 
 
-def options(host):
-    view = host.selection[0]
-    if view == "Home":
-        return customize(host)
-    t = host.text
-    dialog = QDialog(host)
-    dialog.setWindowTitle(t(view) + " · " + t("View options"))
-    form = QFormLayout(dialog)
-    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-    query = SearchEdit(host.filters.get(view, ""))
-    query.setClearButtonEnabled(True)
-    query.setMaxLength(160)
-    query.setAccessibleName(t("Filter"))
-    form.addRow(t("Filter"), query)
-    preferences = dict(host.settings.get("views", {}))
-    prefs = dict(preferences.get(view, {}))
-
-    def choice(name, values, current):
-        box = ChoiceBox()
-        box.setAccessibleName(t(name))
-        for key, title in values:
-            box.addItem(t(title), key)
-        box.setCurrentIndex(max(0, box.findData(current)))
-        form.addRow(t(name), box)
-        return box
-
-    track_view = view in ("Songs", "Favorites")
-    art_view = view in ("Albums", "Artists")
-    if not track_view:
-        sorts = [("title", "Title"), ("count", "Track count")]
-        if view == "Albums":
-            sorts = [("title", "Title"), ("added", "Date added"), ("popular", "Play count")]
-        sort = choice("Sort by", sorts, prefs.get("sort"))
-    if art_view:
-        grid = host.album_grid if view == "Albums" else host.settings.get("artist_grid", True)
-        mode = choice("Layout", [(True, "Artwork view"), (False, "List view")], grid)
-        size = choice("Artwork size", [(132, "Medium"), (104, "Small"), (180, "Large")], prefs.get("edge", 132))
-    if track_view:
-        mode = choice("Layout", [(False, "Table"), (True, "List view")], prefs.get("list", False))
-    if view == "Artists":
-        banner = CheckBox(t("Artist banners"))
-        banner.setChecked(prefs.get("banner", True))
-        form.addRow(banner)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    form.addRow(buttons)
-    if dialog.exec():
-        host.filters[view] = query.text().strip()
-        if not track_view:
-            prefs["sort"] = sort.currentData()
-        if art_view:
-            prefs["edge"] = size.currentData()
-            if view == "Albums":
-                host.album_grid = host.settings["album_grid"] = mode.currentData()
-            else:
-                host.settings["artist_grid"] = mode.currentData()
-                prefs["banner"] = banner.isChecked()
-        if track_view:
-            prefs["list"] = mode.currentData()
-        preferences[view] = prefs
-        host.settings["views"] = preferences
-        host.group_page = 0
-        host.snapshots.pop(host.selection, None)
-        host.list_positions.pop(host.selection, None)
-        host.save_state()
-        host.render()
-        host.page_transition.show(host.motion_enabled())
-    dialog.deleteLater()
+def sort_control(host, view):
+    options = [("title", "Sort by title")]
+    if view == "Albums":
+        options += [("added", "Sort by date added"), ("popular", "Sort by play count")]
+    elif view in ("Artists", "Genres", "Folders"):
+        options.append(("count", "Sort by track count"))
+    else:
+        options += [("artist", "Sort by artist"), ("album", "Sort by album"),
+                    ("added", "Sort by date added"), ("played", "Sort by last played"),
+                    ("popular", "Sort by play count"), ("duration", "Sort by duration")]
+    order = ChoiceBox()
+    for key, caption in options:
+        order.addItem(host.text(caption), key)
+    order.setMinimumContentsLength(14)
+    order.setCurrentIndex(max(0, order.findData(host.sort)))
+    order.setAccessibleName(host.text("Sort by"))
+    order.currentIndexChanged.connect(lambda: host.change_sort(order.currentData()))
+    return order

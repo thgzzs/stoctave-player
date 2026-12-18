@@ -202,7 +202,13 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
     QFrame#tabs {{ background:transparent; border:0; }}
     QFrame#glassPanel {{ background:transparent; border:1px solid {soft_line}; border-radius:{RADIUS_XL}px; }}
-    QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
+    QFrame#surface, QListWidget, QDialog, QDialog QScrollArea > QWidget,
+    QDialog QScrollArea > QWidget > QWidget, QFileDialog QTreeView, QFileDialog QListView {{
+        background:{c['panel']}; color:{c['text']};
+    }}
+    QListWidget, QFileDialog QAbstractItemView {{
+        selection-background-color:{c['hover']}; selection-color:{c['text']};
+    }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
@@ -278,7 +284,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QListWidget {{ border:1px solid {soft_line}; border-radius:{RADIUS_LG}px; outline:0; }}
     QListWidget::item {{ padding:8px; border-radius:{RADIUS_SM}px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
-    QListWidget::item:selected {{ background:{c['hover']}; }}
+    QListWidget::item:selected {{ color:{c['text']}; background:{c['hover']}; }}
     QListWidget#collectionList::item:focus {{ border:1px solid {c['accent']}; }}
     QScrollArea {{ border:0; }} QScrollBar:vertical {{ background:transparent; width:8px; }}
     QScrollBar::handle:vertical {{ background:{c['line']}; border-radius:3px; min-height:32px; }}
