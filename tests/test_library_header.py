@@ -92,17 +92,20 @@ class HeaderTests(unittest.TestCase):
         w.split.setSizes([210, 500, 330])
         self.cycle(w)
 
-    def test_filtered_album_grid_returns_to_its_scroll_position(self):
+    def test_sorted_album_grid_returns_to_its_scroll_position(self):
         from stoctave.ui import AlbumCard
         self.populate()
         w = self.window()
         w.resize(720, 640)
-        w.filters["Albums"] = "Record 1"
+        from stoctave.ui import ChoiceBox
         w.navigate("Albums")
+        self.app.processEvents()
+        order = next(c for c in w.page.findChildren(ChoiceBox) if c.isVisible())
+        order.setCurrentIndex(order.findData("popular"))
         for _ in range(6):
             self.app.processEvents()
         cards = w.active_scroll.findChildren(AlbumCard)
-        self.assertEqual(len(cards), 11)
+        self.assertEqual(len(cards), 24)
         bar = w.active_scroll.verticalScrollBar()
         bar.setValue(bar.maximum())
         position = bar.value()
@@ -113,7 +116,7 @@ class HeaderTests(unittest.TestCase):
         for _ in range(6):
             self.app.processEvents()
         self.assertEqual(w.selection[0], "Albums")
-        self.assertEqual(w.filters["Albums"], "Record 1")
+        self.assertEqual(w.sort, "popular")
         self.assertEqual(w.active_scroll.verticalScrollBar().value(), position)
 
     def test_translated_tabs_keyboard_and_scale(self):

@@ -572,19 +572,28 @@ class PlayerChecks(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(w.icon_rail, width == 720)
             self.assertEqual(w.rail.isVisible(), width >= 600)
-            for view in ("Songs", "Albums", "Favorites"):
+            from stoctave.ui import ChoiceBox
+            positions = []
+            for view in ("Songs", "Albums", "Favorites", "Artists", "Genres", "Folders"):
                 w.navigate(view)
                 self.app.processEvents()
                 header = w.library_header
                 self.assertEqual(header.tabs.isVisible(), width < 600)
-                for item in (header.options, w.search, w.play_button, w.seekbar):
+                self.assertFalse(header.options.isVisible())
+                self.assertEqual(header.toggle.isVisible(), view in ("Artists", "Albums", "Songs", "Favorites"))
+                order = next(c for c in w.page.findChildren(ChoiceBox) if c.isVisible())
+                positions.append([c.mapTo(w, QPoint()) for c in (header.title, header.description, order)])
+                for item in (order, w.search, w.play_button, w.seekbar):
                     self.assertTrue(item.isVisible())
                     self.assertTrue(w.rect().contains(QRect(item.mapTo(w, QPoint()), item.size())))
-                self.assertTrue(header.options.accessibleName())
-                self.assertTrue(header.options.focusPolicy() & Qt.FocusPolicy.TabFocus)
+                self.assertTrue(order.accessibleName())
+                self.assertTrue(order.focusPolicy() & Qt.FocusPolicy.TabFocus)
+            self.assertTrue(all(p == positions[0] for p in positions), positions)
+            w.navigate("Home")
+            self.assertTrue(w.library_header.options.isVisible())
         w.toggle_sidebar()
         self.assertTrue(w.library_header.tabs.isVisible())
-        w.settings["views"] = {"Albums": {"sort": "popular", "edge": 180}}
+        w.settings["views"] = {"Albums": {"sort": "popular"}}
         w.save_state()
         self.assertEqual(self.db.setting("preferences")["views"], w.settings["views"])
 

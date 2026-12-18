@@ -19,7 +19,7 @@ from . import connectivity
 RADIO_BROWSER = "https://all.api.radio-browser.info"
 RADIO_FALLBACK = "https://de1.api.radio-browser.info"
 INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0,
-            "AcoustID": 1.0}
+            "AcoustID": 1.0, "Wikimedia Commons": 1.0}
 HOSTS = {"musicbrainz.org", "coverartarchive.org", "lrclib.net", "archive.org", "de1.api.radio-browser.info", "all.api.radio-browser.info", "api.audius.co"}
 
 class LookupError(ValueError):
@@ -126,7 +126,9 @@ class OnlineClient:
         try:
             if cache and (payload := self.cached(url)) is not None:
                 return payload
-            accept = "image/*" if provider == "Cover Art Archive" else "application/json"
+            image = provider == "Cover Art Archive" or (provider == "Wikimedia Commons" and
+                                                      urlsplit(url).hostname in ("upload.wikimedia.org", "thumb.wikimedia.org"))
+            accept = "image/*" if image else "application/json"
             request = Request(url, data=body, headers={"User-Agent": APP_AGENT, "Accept": accept})
             request_timeout = 7 if provider in ("Audius", "Radio Browser") else 5
             attempts = 3 if music else 2

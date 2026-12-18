@@ -125,6 +125,7 @@ class Window(QMainWindow):
         stored = catalog.session_settings()
         self.state = stored.get("session", {})
         self.settings = stored.get("preferences", {})
+        browse.appearance_defaults(self.settings)
         connectivity.set_offline(self.settings.get("offline", False))
         self.pins = stored.get("pins", [])
         self.dsp = DEFAULT_DSP | self.settings.get("dsp", {})
@@ -165,7 +166,6 @@ class Window(QMainWindow):
         self.history = [self.selection]
         self.history_index = 0
         self.snapshots = {}
-        self.filters = {}
         self.page_numbers = {}
         self.list_positions = {}
         self.active_collection = None
@@ -549,14 +549,8 @@ class Window(QMainWindow):
             menu.addAction(name, lambda checked=False, k=key: self.navigate("Playlist", k))
         menu.exec(self.rail.mapToGlobal(self.rail.rect().topRight()))
 
-    def view_options(self):
-        browse.options(self)
-
     def preference(self, key, default=None):
         return self.settings.get("views", {}).get(self.selection[0], {}).get(key, default)
-
-    def collection_options(self, view):
-        return dict(search=self.filters.get(view, ""), sort=self.preference("sort", "title"))
 
     def capture_page(self):
         self.page_numbers[self.selection] = self.group_page
@@ -644,6 +638,8 @@ class Window(QMainWindow):
         indent = stack(info, spacing=3)
         title = label(self.text(title), "heading" if subtitle is not None else "section")
         title.setWordWrap(True)
+        if subtitle is not None:
+            title.setMinimumHeight(max(title.fontMetrics().height(), self.library_header.toggle.height()))
         indent.addWidget(title)
         if subtitle:
             detail = label(self.text(subtitle), "muted")
@@ -682,9 +678,9 @@ class Window(QMainWindow):
             self.explore_page.hide()
         self.empty(self.page_layout)
         view, detail = self.selection
-        self.library_header.setVisible(view in LibraryHeader.pages)
-        if view in LibraryHeader.pages and view != "Home":
-            self.library_header.set_page(view, self.filters.get(view, ""))
+        self.library_header.setVisible(view in LibraryHeader.destinations)
+        if view in LibraryHeader.destinations and view != "Home":
+            self.library_header.set_page(view)
             self.page.layout().activate()
         if view == "Explore":
             from .explore import ExplorePage
@@ -726,7 +722,21 @@ class Window(QMainWindow):
             self.active_scroll.verticalScrollBar().setValue(outer)
             if outer:
                 bar = self.active_scroll.verticalScrollBar()
-                QTimer.singleShot(0, bar, lambda: bar.setValue(outer))
+                # Grid columns settle before styled tile heights. A temporary
+                # smaller range can clamp a saved position near the last row.
+                def restore_scroll():
+                    bar.setValue(outer)
+                    if self.selection[0] in ("Albums", "Artists"):
+                        def resized(low, high):
+                            if bar.value() == resized.previous:
+                                bar.setValue(outer)
+                            resized.previous = min(outer, high)
+
+                        resized.previous = bar.value()
+                        bar.rangeChanged.connect(resized)
+                        QTimer.singleShot(150, bar, lambda: bar.rangeChanged.disconnect(resized))
+
+                QTimer.singleShot(0, bar, restore_scroll)
         if self.inspect_view == "Playing" and self.song_is_current() != self.companion_inspector:
             self.update_inspector()
 
@@ -946,13 +956,14 @@ class Window(QMainWindow):
                 inside.addWidget(title)
             tiles.append((tile, art))
         if tiles:
-            layout.addWidget(AlbumGrid(tiles, self.ui_size(self.preference("edge", 132))))
+            layout.addWidget(AlbumGrid(tiles, self.ui_size(self.settings["artwork_size"])))
 
     def albums_page(self):
         layout = self.scroll_body()
         self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        layout.addWidget(browse.sort_control(self, "Albums"), 0, Qt.AlignmentFlag.AlignLeft)
         count = 24
-        results = self.db.albums(count + 1, self.group_page * count, **self.collection_options("Albums"), editions=True)
+        results = self.db.albums(count + 1, self.group_page * count, sort=self.sort, editions=True)
         if results:
             if self.album_grid:
                 self.album_cards(layout, results[:count])
@@ -987,10 +998,9 @@ class Window(QMainWindow):
         layout = self.scroll_body()
         self.active_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         grid = self.settings.get("artist_grid", True)
-        self.heading(layout, "Artists", subtitle=self.filters.get("Artists") or "Browse your local collection",
-                     control=self.control("View options", "more", self.view_options))
+        layout.addWidget(browse.sort_control(self, "Artists"), 0, Qt.AlignmentFlag.AlignLeft)
         count = 24
-        records = self.db.groups("artist", count + 1, self.group_page * count, with_art=True, **self.collection_options("Artists"))
+        records = self.db.groups("artist", count + 1, self.group_page * count, with_art=True, sort=self.sort)
         artists = [(value, value or self.text("Unknown artist"), total, art) for value, total, art in records[:count]]
         photos = self.db.setting("artist_photos", {})
         if not artists:
@@ -1006,7 +1016,7 @@ class Window(QMainWindow):
                 tile.clicked.connect(lambda _checked=False, key=value: self.navigate("Group", ("artist", key)))
                 tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 inside = stack(tile, margins=(7, 7, 7, 6), spacing=4)
-                cover = self.art.widget(photos.get(value) or artwork, name, size=64, circle=bool(photos.get(value)))
+                cover = self.art.widget(photos.get(value) or artwork, name, size=64, circle=True)
                 cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 inside.addWidget(cover, 0, Qt.AlignmentFlag.AlignHCenter)
                 for text, style in ((name, "trackTitle"), (credit, "tertiary")):
@@ -1015,11 +1025,11 @@ class Window(QMainWindow):
                     caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                     inside.addWidget(caption)
                 tiles.append((tile, cover))
-            layout.addWidget(AlbumGrid(tiles, self.ui_size(self.preference("edge", 132))))
+            layout.addWidget(AlbumGrid(tiles, self.ui_size(self.settings["artwork_size"])))
         else:
-            rows = [(key, name, "", total) for key, name, total, _ in artists]
+            rows = [(key, name, photos.get(key) or art, total) for key, name, total, art in artists]
             layout.addWidget(self.collection_list("Artists", rows, 10,
-                                                  lambda key: self.navigate("Group", ("artist", key))))
+                                                  lambda key: self.navigate("Group", ("artist", key)), covers=True))
         self.pager(layout, len(records) > count)
         layout.addStretch(1)
 
@@ -1055,7 +1065,7 @@ class Window(QMainWindow):
             row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             line = stack(row, horizontal=True, margins=(10, 0, 12, 0), spacing=9)
             if covers:
-                line.addWidget(self.art.widget(artwork, name, edge), 0, Qt.AlignmentFlag.AlignVCenter)
+                line.addWidget(self.art.widget(artwork, name, edge, circle=title == "Artists"), 0, Qt.AlignmentFlag.AlignVCenter)
             line.addWidget(ElidedLabel(name, "trackTitle"), 1)
             line.addWidget(label(credit, "tertiary"), 0, Qt.AlignmentFlag.AlignRight)
             if covers:
@@ -1076,9 +1086,8 @@ class Window(QMainWindow):
 
     def group_page_view(self, layout, view):
         field = {"Genres": "genre", "Folders": "folder"}[view]
-        self.heading(layout, view, subtitle=self.filters.get(view) or "Browse your local collection",
-                     control=self.control("View options", "more", self.view_options))
-        records = self.db.groups(field, PAGE + 1, self.group_page * PAGE, **self.collection_options(view))
+        layout.addWidget(browse.sort_control(self, view), 0, Qt.AlignmentFlag.AlignLeft)
+        records = self.db.groups(field, PAGE + 1, self.group_page * PAGE, sort=self.sort)
         listing = QListWidget()
         for value, count in records[:PAGE]:
             item = QListWidgetItem(f"{value or self.text('Unknown ' + field)}   ·   {self.track_count(count)}")
@@ -1119,8 +1128,6 @@ class Window(QMainWindow):
         layout = self.scroll_body()
         title, subtitle = view, ""
         filters = dict(sort=self.sort)
-        if view in ("Favorites", "Songs"):
-            filters["search"] = self.filters.get(view, "")
         albums = []
         if view == "Search":
             title, subtitle = "Search results", self.text("Results for “{query}”").format(query=detail)
@@ -1167,7 +1174,7 @@ class Window(QMainWindow):
         album_detail = view == "Album" and bool(samples)
         artist_detail = view == "Group" and detail[0] == "artist"
         playlist_detail = view == "Playlist" and bool(samples)
-        if not (album_detail or artist_detail or playlist_detail or view in LibraryHeader.pages):
+        if not (album_detail or artist_detail or playlist_detail or view in LibraryHeader.destinations):
             self.heading(layout, title, subtitle=subtitle)
         if view == "Search" and self.db.fts:
             tolerance = CheckBox(self.text("Include similar matches"))
@@ -1189,21 +1196,12 @@ class Window(QMainWindow):
             actions.append(self.pin_control(view, detail, title))
         order = None
         if view not in ("Playlist", "Album", "Missing", "Duplicates"):
-            order = ChoiceBox()
-            options = {"Title": "title", "Artist": "artist", "Album": "album", "Date added": "added",
-                       "Last played": "played", "Play count": "popular", "Duration": "duration"}
-            for name, key in options.items():
-                order.addItem(self.text("Sort by " + name.lower()), key)
-            order.setCurrentIndex(max(0, order.findData(self.sort)))
-            order.currentIndexChanged.connect(lambda: self.change_sort(order.currentData()))
-            order.setAccessibleName(self.text("Track sort order"))
+            order = browse.sort_control(self, view)
             if not artist_detail:
-                actions.append(order)
+                actions.insert(0, order)
         if album_detail:
             self.album_detail_page(layout, title, subtitle, samples[0], detail, reader, play)
             return
-        if view == "Favorites":
-            detail_ui.favorite_collections(self, layout)
         if playlist_detail:
             panel = GlassPanel(self.colors(), bright=True)
             panel.set_tint(self.art.ambient(found[0][2] or samples[0].artwork))
@@ -1220,7 +1218,7 @@ class Window(QMainWindow):
             row.addWidget(column, 1)
             layout.addWidget(panel)
         if artist_detail:
-            self.artist_detail_header(layout, title, samples, albums, play, order, reader)
+            self.artist_detail_header(layout, title, samples, albums, play, reader)
             groups = {"Albums": [], "Singles": [], "Appears on": []}
             for name, artist, artwork, count, release, single, _, _ in albums:
                 category = ("Appears on" if artist and detail[1] not in artist.split(" · ")
@@ -1233,9 +1231,11 @@ class Window(QMainWindow):
                     layout.addWidget(self.collection_list("Albums", releases, min(visible, len(releases)),
                                                           lambda key: self.navigate("Album", key), covers=True))
             if samples:
-                self.heading(layout, "Tracks")
+                self.heading(layout, "Tracks", control=order)
         elif actions:
             layout.addWidget(ActionGrid(actions, columns=len(actions), compact=True))
+        if view == "Favorites":
+            detail_ui.favorite_collections(self, layout)
         if view == "Search" and albums:
             self.heading(layout, "Albums")
             self.album_cards(layout, albums)
@@ -1280,7 +1280,7 @@ class Window(QMainWindow):
         self.playlist_panel.setVisible(wide)
         self.playlist_thumb.setVisible(not wide)
 
-    def artist_detail_header(self, layout, title, samples, albums, play, order, reader):
+    def artist_detail_header(self, layout, title, samples, albums, play, reader):
         panel = GlassPanel(self.colors(), bright=True)
         contents = stack(panel, margins=12, spacing=8)
         identity = QWidget()
@@ -1288,10 +1288,10 @@ class Window(QMainWindow):
         name = self.selection[1][1]
         photo = self.db.setting("artist_photos", {}).get(name)
         fallback = next((a[2] for a in albums if a[2]), samples[0].artwork if samples else "")
-        banner = self.settings.get("views", {}).get("Artists", {}).get("banner", True)
+        banner = self.settings["artist_banners"]
         if banner:
             panel.set_tint(self.art.ambient(photo or fallback))
-        row.addWidget(self.art.widget(photo or fallback, title, self.ui_size(88 if banner else 48), circle=bool(photo)))
+        row.addWidget(self.art.widget(photo or fallback, title, self.ui_size(88 if banner else 48), circle=True))
         recent = self.db.tracks(group=("artist", name), sort="played", limit=1)
         caption = self.text("Artist")
         if recent and recent[0].last_played:
@@ -1305,13 +1305,29 @@ class Window(QMainWindow):
             self.render()
 
         extra = [("Choose artist photo", lambda: self.choose_cover("artist", name))]
+        if name:
+            from .commons import find_photo
+            extra.append(("Search Wikimedia Commons…", lambda: find_photo(self, name)))
         if photo:
+            attribution = self.db.setting("artist_photo_credits", {}).get(name)
+            if attribution:
+                credit = label(attribution["title"] + " · " + attribution["credit"], "muted")
+                credit.setWordWrap(True)
+                credit.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                contents.addWidget(credit)
+                extra.append(("Photo source and license", lambda: connectivity.open_link(self, attribution["source"])))
             extra.append(("Remove artist photo", lambda: self.apply_cover("artist", name, "")))
-        for text, key in (("Releases by title", "title"), ("Most played releases", "popular"), ("Recently added", "added")):
-            extra.append((text, lambda checked=False, k=key: sort_releases(k)))
         contents.addWidget(detail_ui.collection_actions(self, title, reader, play, extra))
         layout.addWidget(panel)
-        layout.addWidget(order, 0, Qt.AlignmentFlag.AlignLeft)
+        if albums:
+            releases = ChoiceBox()
+            releases.setAccessibleName(self.text("Sort releases"))
+            releases.setMinimumContentsLength(14)
+            for caption, key in (("Releases by title", "title"), ("Most played releases", "popular"), ("Recently added", "added")):
+                releases.addItem(self.text(caption), key)
+            releases.setCurrentIndex(max(0, releases.findData(self.settings.get("discography_sort", "title"))))
+            releases.currentIndexChanged.connect(lambda: sort_releases(releases.currentData()))
+            layout.addWidget(releases, 0, Qt.AlignmentFlag.AlignLeft)
 
     def album_detail_page(self, layout, title, subtitle, track, detail, reader, play):
         header = QWidget()
@@ -1404,8 +1420,9 @@ class Window(QMainWindow):
         if track.missing:
             self.recovery_controls(hero, track)
         if track.server_id:
-            self.server_controls(hero, track)
-        hero.addWidget(self.online_lookup_button(track), 0, Qt.AlignmentFlag.AlignLeft)
+            self.server_controls(hero, track, lookup=True)
+        else:
+            hero.addWidget(self.online_lookup_button(track), 0, Qt.AlignmentFlag.AlignLeft)
         hero.addStretch()
 
         self.heading(layout, "Lyrics", "Attach lyrics file…", lambda: self.attach_lyrics(track))
@@ -1562,6 +1579,8 @@ class Window(QMainWindow):
         self.sort = sort
         views = dict(self.settings.get("views", {}))
         name = self.selection[0]
+        self.group_page = 0
+        self.list_positions.pop(self.selection, None)
         views[name] = dict(views.get(name, {}), sort=sort)
         self.settings["views"] = views
         self.save_state()
@@ -1746,13 +1765,19 @@ class Window(QMainWindow):
             except (OSError, ValueError) as error:
                 self.notify(str(error))
 
-    def apply_cover(self, table, key, art):
+    def apply_cover(self, table, key, art, *, attribution=None):
         if table == "artist":
             photos = self.db.setting("artist_photos", {})
             if art:
                 photos[key] = art
             else:
                 photos.pop(key, None)
+            credits = self.db.setting("artist_photo_credits", {})
+            if attribution:
+                credits[key] = attribution
+            else:
+                credits.pop(key, None)
+            self.db.configure("artist_photo_credits", credits)
             self.db.configure("artist_photos", photos)
             self.render()
             return
@@ -3285,7 +3310,6 @@ class Window(QMainWindow):
                            lambda: self.preview_tags((self.tag_undo, [], False), undo=True))
         from .discovery_extras_ui import browse_classical
         menu.addAction(self.text("Browse classical tags…"), lambda: browse_classical(self))
-        menu.addAction(self.text("Library health…"), lambda: self.run_maintenance("health"))
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
         menu.exec(self.cursor().pos())
@@ -3304,23 +3328,26 @@ class Window(QMainWindow):
     def server_profile(self, track):
         return self.db.resolve_music_server(track.server_id)
 
-    def server_controls(self, layout, track):
+    def server_controls(self, layout, track, *, lookup=False):
         name = label(track.server_name or self.text("Music server"), "muted")
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setWordWrap(True)
         layout.addWidget(name)
+        actions = [self.online_lookup_button(track)] if lookup else []
         if track.server_id == "jamendo":
             hint = label(self.text("This Jamendo reference is saved for later access."), "muted")
             hint.setWordWrap(True)
             layout.addWidget(hint)
-            return
-        if self.db.portable_server(track.server_id):
-            layout.addWidget(button(self.text("Link music server…"), lambda: self.link_music_server(track), style="flat"))
-        layout.addWidget(button(self.text("Retry server track"), lambda: self.retry_server_track(track), style="flat"))
-        if track.server_id != "audius":
-            layout.addWidget(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
-        if self.failed_server_key == track.id:
-            layout.addWidget(button(self.text("Play local copy…"), lambda: self.play_local_copy(track), style="flat"))
+        else:
+            if self.db.portable_server(track.server_id):
+                actions.append(button(self.text("Link music server…"), lambda: self.link_music_server(track), style="flat"))
+            actions.append(button(self.text("Retry server track"), lambda: self.retry_server_track(track), style="flat"))
+            if track.server_id != "audius":
+                actions.append(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
+            if self.failed_server_key == track.id:
+                actions.append(button(self.text("Play local copy…"), lambda: self.play_local_copy(track), style="flat"))
+        if actions:
+            layout.addWidget(ActionGrid(actions, columns=len(actions), compact=True))
 
     def play_local_copy(self, track):
         from .lookup import choose, fetch
@@ -4110,6 +4137,7 @@ class Window(QMainWindow):
         self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
         self.position = self.saved_position
         self.settings = self.db.setting("preferences", {})
+        browse.appearance_defaults(self.settings)
         self.tag_undo = []
         self.settings["daily_backup"] = self.backup_timer.isActive()
         connectivity.set_offline(self.settings.get("offline", False))
@@ -4717,7 +4745,7 @@ class Window(QMainWindow):
 
         appearance_changed = any(self.settings.get(key, value) != updates[key] for key, value in {
             "theme": "Dark", "accent": "", "density": "Cozy", "scale": 100, "language": "en",
-            "hidden_nav": [], "waveform": True,
+            "hidden_nav": [], "waveform": True, "artwork_size": 180, "artist_banners": True,
         }.items())
         self.leave_preferences()
         auto_update_changed = updates.get("auto_update", False) and not self.settings.get("auto_update", False)
