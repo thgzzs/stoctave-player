@@ -5,7 +5,7 @@ from struct import pack
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter, QPen, QRadialGradient
 
-from stoctave.brand import paint_app_icon, paint_mark
+from stoctave.brand import LAVENDER, VIOLET, paint_app_icon, paint_mark
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,7 +71,7 @@ def cover():
         color.setAlpha(max(8, 38 - (radius - 230) // 16))
         painter.setPen(QPen(color, 1))
         painter.drawEllipse(QPointF(600, 400), radius, radius)
-    paint_mark(painter, QRectF(410, 210, 380, 380), QColor("#d7c7ff"))
+    paint_mark(painter, QRectF(410, 210, 380, 380), QColor(LAVENDER))
     painter.end()
     if not canvas.save(str(ROOT / "docs/brand/stoctave-cover.webp"), "WEBP", 90):
         raise OSError("Could not encode the Stoctave cover.")
@@ -82,6 +82,6 @@ if __name__ == "__main__":
     QFontDatabase.addApplicationFont(str(ROOT / "src/stoctave/fonts/Geist.ttf"))
     (ROOT / "docs/brand").mkdir(exist_ok=True)
     app_icons()
-    lockup("light", "#dacaff")
-    lockup("dark", "#302051")
+    lockup("light", LAVENDER)
+    lockup("dark", VIOLET)
     cover()
